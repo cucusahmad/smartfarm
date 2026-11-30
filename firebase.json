@@ -1,0 +1,17 @@
+{
+  "apphosting": [
+    {
+      "backendId": "smartfarm",
+      "rootDir": ".",
+      "ignore": [
+        "node_modules",
+        ".git",
+        ".next",
+        ".env*",
+        "**/*.pem",
+        "app/generated/prisma",
+        "firebase-debug*.log"
+      ]
+    }
+  ]
+}

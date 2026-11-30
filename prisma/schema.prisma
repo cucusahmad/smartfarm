@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id           Int       @id @default(autoincrement())
+  username     String    @unique
+  passwordHash String
+  sessions     Session[]
+  fields       FarmField[]
+}
+
+enum PaddyType {
+  IRRIGATED
+  RAINFED
+  LOWLAND_SWAMP
+  TIDAL
+}
+
+model FarmField {
+  id         Int       @id @default(autoincrement())
+  ownerId    Int
+  owner      User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name       String
+  area       Decimal   @db.Decimal(14, 2)
+  address    String
+  commodity  String
+  soilType   String
+  paddyType  PaddyType
+  pumps      FieldPump[]
+
+  @@index([ownerId])
+}
+
+model FieldPump {
+  id           Int       @id @default(autoincrement())
+  fieldId      Int
+  field        FarmField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  name         String
+  pumpType     String
+  powerSource  String
+  power        Decimal   @db.Decimal(14, 4)
+  powerUnit    String
+  inlet        Decimal   @db.Decimal(14, 4)
+  outlet       Decimal   @db.Decimal(14, 4)
+  flowRate     Decimal   @db.Decimal(14, 4)
+  maxHead      Decimal   @db.Decimal(14, 4)
+  automatic    Boolean
+  active       Boolean
+  sensors      PumpSensor[]
+
+  @@index([fieldId])
+}
+
+enum SensorType {
+  WATER_LEVEL
+  WATER_FLOW
+  SOIL_MOISTURE
+  SOIL_PH
+  WATER_PH
+  TEMPERATURE
+  HUMIDITY
+  RAINFALL
+  LIGHT
+  WATER_EC
+  SOIL_EC
+  WATER_TURBIDITY
+}
+
+model PumpSensor {
+  id     Int        @id @default(autoincrement())
+  pumpId Int
+  pump   FieldPump  @relation(fields: [pumpId], references: [id], onDelete: Cascade)
+  name   String
+  type   SensorType
+  active                 Boolean @default(true)
+  loggingEnabled         Boolean @default(true) @map("logging_enabled")
+  loggingIntervalSeconds Int @default(300) @map("logging_interval_seconds")
+  retentionDays          Int? @default(365) @map("retention_days")
+  lastLoggedAt           DateTime? @map("last_logged_at")
+  firebasePath           String @default("") @map("firebase_path")
+  logs                   SensorLog[]
+
+  @@index([pumpId])
+}
+
+model SensorLog {
+  id         BigInt     @id @default(autoincrement())
+  sensorId   Int        @map("sensor_id")
+  sensor     PumpSensor @relation(fields: [sensorId], references: [id], onDelete: Cascade)
+  data       Json       @db.JsonB
+  recordedAt DateTime   @map("recorded_at")
+  createdAt  DateTime   @default(now()) @map("created_at")
+
+  @@unique([sensorId, recordedAt])
+  @@map("sensor_logs")
+}
+
+model SensorLoggingStatus {
+  id        Int      @id
+  checkedAt DateTime @map("checked_at")
+  saved     Int
+  errors    Int
+  expired   Int      @default(0)
+
+  @@map("sensor_logging_status")
+}
+
+model Session {
+  tokenHash String   @id
+  expiresAt DateTime
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Pump {
+  id        Int      @id
+  automatic Boolean  @default(true)
+  active    Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}

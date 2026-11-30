@@ -1,0 +1,11 @@
+﻿.wave {
+  animation: wave 8s linear infinite;
+}
+
+@keyframes wave {
+  to { transform: translateX(-48px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wave { animation: none; }
+}

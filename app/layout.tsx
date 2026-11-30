@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Script from "next/script";
 import { FirebaseAnalytics } from "@/components/firebase-analytics";
 import "./globals.css";
 
@@ -11,15 +10,17 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="id" suppressHydrationWarning>
-      <body>
-        <Script id="smartfarm-theme" strategy="beforeInteractive">{`
+      <head>
+        <script id="smartfarm-theme">{`
           try {
             const theme = localStorage.getItem("smartfarm-theme");
             if (theme === "light" || theme === "dark") {
               document.documentElement.dataset.theme = theme;
             }
           } catch {}
-        `}</Script>
+        `}</script>
+      </head>
+      <body>
         <FirebaseAnalytics />
         {children}
       </body>

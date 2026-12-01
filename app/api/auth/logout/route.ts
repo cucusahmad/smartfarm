@@ -3,10 +3,10 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { hashToken, sessionCookie } from "@/lib/session";
 
-export async function POST(request: Request) {
+export async function POST() {
   const token = (await cookies()).get(sessionCookie)?.value;
   if (token) await db.session.deleteMany({ where: { tokenHash: hashToken(token) } });
-  const response = NextResponse.redirect(new URL("/login", request.url), 303);
+  const response = new NextResponse(null, { status: 303, headers: { Location: "/login" } });
   response.cookies.delete(sessionCookie);
   return response;
 }

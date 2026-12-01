@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   const password = form?.get("password");
   if (typeof username !== "string" || typeof password !== "string" ||
       username.length > 64 || password.length > 128) {
-    return NextResponse.redirect(new URL("/login?error=invalid", request.url), 303);
+    return new NextResponse(null, { status: 303, headers: { Location: "/login?error=invalid" } });
   }
 
   try {
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
         await db.session.create({
           data: { tokenHash: hashToken(token), userId: user.id, expiresAt: new Date(Date.now() + sessionSeconds * 1000) },
         });
-        const response = NextResponse.redirect(new URL("/dashboard", request.url), 303);
+        const response = new NextResponse(null, { status: 303, headers: { Location: "/dashboard" } });
         response.cookies.set(sessionCookie, token, {
           httpOnly: true,
           sameSite: "lax",
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
     }
   } catch (error) {
     console.error("Smart Farm login failed", error);
-    return NextResponse.redirect(new URL("/login?error=unavailable", request.url), 303);
+    return new NextResponse(null, { status: 303, headers: { Location: "/login?error=unavailable" } });
   }
-  return NextResponse.redirect(new URL("/login?error=invalid", request.url), 303);
+  return new NextResponse(null, { status: 303, headers: { Location: "/login?error=invalid" } });
 }

@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { db } from "../lib/db.ts";
 import { createSensorFirebase } from "../lib/firebase-admin.ts";
 import { runLogRetention } from "../lib/log-retention-service.ts";
+import { syncPumpStatuses } from "../services/pump-status.service.ts";
 import { parsePathGrants, SensorLoggingService } from "../services/sensor-logging.service.ts";
 
 async function main() {
@@ -22,6 +23,7 @@ async function main() {
   const connection = firebase.database.ref(".info/connected");
   let connected = false;
   let cleanup: Promise<void> | undefined;
+  let pumpSync: Promise<void> | undefined;
   let nextCleanup = 0;
   let nextRefresh = 0;
   let expired = 0;
@@ -33,6 +35,19 @@ async function main() {
       if (online !== connected) console.info(online ? "Firebase connected" : "Firebase disconnected, waiting for SDK reconnect");
       connected = online;
     });
+    pumpSync = (async () => {
+      while (!shutdown.signal.aborted) {
+        const startedAt = Date.now();
+        if (connected) {
+          try {
+            await syncPumpStatuses(firebase.database, () => connected && !shutdown.signal.aborted);
+          } catch (error) {
+            console.error("Pump sync failed", error instanceof Error ? error.name : "UnknownError");
+          }
+        }
+        await sleep(Math.max(0, startedAt + 5000 - Date.now()), undefined, { signal: shutdown.signal }).catch(() => {});
+      }
+    })();
     console.info("Sensor logger started");
     while (!shutdown.signal.aborted) {
       if (Date.now() >= nextRefresh) {
@@ -76,12 +91,13 @@ async function main() {
       await sleep(delay, undefined, { signal: shutdown.signal }).catch(() => {});
     }
   } finally {
+    shutdown.abort();
     logging.close();
     connection.off();
     try {
       await firebase.close();
     } finally {
-      await cleanup;
+      await Promise.all([cleanup, pumpSync]);
       process.off("SIGINT", stop);
       process.off("SIGTERM", stop);
       console.info("Sensor logger stopped");

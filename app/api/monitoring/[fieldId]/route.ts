@@ -5,7 +5,8 @@ import { firebaseConfig } from "@/lib/firebase-config";
 import { firebaseDeviceKey, readPump, readWater, type PumpReading, type WaterReading } from "@/lib/monitoring";
 import { currentUser } from "@/lib/session";
 
-const firebaseUrl = `${firebaseConfig.databaseURL}/monitoring_air.json`;
+const databaseURL = process.env.FIREBASE_DATABASE_URL || firebaseConfig.databaseURL;
+const firebaseUrl = `${databaseURL}/monitoring_air.json`;
 const headers = { "Cache-Control": "private, no-store" };
 
 type RegisteredPump = {
@@ -153,7 +154,7 @@ function liveResponse(signal: AbortSignal, sensorNames: Set<string>, pumps: Regi
         const appName = "live-monitor";
         const app = getApps().find((app) => app.name === appName) ?? initializeApp({
           credential: applicationDefault(),
-          databaseURL: firebaseConfig.databaseURL,
+          databaseURL,
         }, appName);
         const database = getDatabase(app);
         for (const { path } of subscriptions) pending.add(path);

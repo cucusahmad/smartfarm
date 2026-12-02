@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { ServerValue, type Database } from "firebase-admin/database";
 import pg from "pg";
+import { readPump } from "../lib/monitoring.ts";
 import { due, firebasePath, loggingSettings, validReading } from "../lib/sensor-logging-policy.ts";
 
 const water = { level_persen: 34, tinggi_air_cm: 16, jarak_cm: 12, metadata: { unit: "cm" } };
@@ -31,7 +33,7 @@ test("validasi interval, retensi, path, dan pembacaan Firebase", () => {
   assert.equal(loggingSettings(form), null);
 });
 
-test("migrasi, logging paralel, histori, dan retensi pada schema PostgreSQL terisolasi", async () => {
+test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQL terisolasi", async () => {
   const url = new URL(process.env.SENSOR_TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? "");
   const schema = "sensor_logging_test_" + randomUUID().replaceAll("-", "");
   const setup = new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 5000 });
@@ -41,8 +43,10 @@ test("migrasi, logging paralel, histori, dan retensi pada schema PostgreSQL teri
   try {
     await setup.query(`SET search_path TO "${schema}"`);
     const migrations = new URL("../prisma/migrations/", import.meta.url);
-    for (const entry of (await readdir(migrations)).filter((name) => /^\d/u.test(name)).sort()) {
-      if (entry.endsWith("_sensor_logging")) continue;
+    const entries = (await readdir(migrations)).filter((name) => /^\d/u.test(name)).sort();
+    const loggingMigration = entries.findIndex((name) => name.endsWith("_sensor_logging"));
+    assert.ok(loggingMigration >= 0);
+    for (const entry of entries.slice(0, loggingMigration)) {
       await setup.query(await readFile(new URL(entry + "/migration.sql", migrations), "utf8"));
     }
     await setup.query(`
@@ -51,7 +55,9 @@ test("migrasi, logging paralel, histori, dan retensi pada schema PostgreSQL teri
         VALUES (1,'Pompa','Sentrifugal','Listrik',1,'kW',1,1,1,1,true,false);
       INSERT INTO "PumpSensor" ("pumpId",name,type) VALUES (1,'Lama','WATER_LEVEL');
     `);
-    await setup.query(await readFile(new URL("20261128000000_sensor_logging/migration.sql", migrations), "utf8"));
+    for (const entry of entries.slice(loggingMigration)) {
+      await setup.query(await readFile(new URL(entry + "/migration.sql", migrations), "utf8"));
+    }
     url.searchParams.set("schema", schema);
     url.searchParams.set("options", `-c search_path=${schema}`);
     process.env.DATABASE_URL = url.href;
@@ -65,7 +71,109 @@ test("migrasi, logging paralel, histori, dan retensi pada schema PostgreSQL teri
     assert.equal(old.name, "Lama");
     assert.equal(old.loggingEnabled, true);
     assert.equal(old.loggingIntervalSeconds, 300);
+    assert.equal(old.reportingIntervalMs, 5000);
     assert.equal(old.retentionDays, 365);
+
+    const { syncPumpStatuses } = await import("../services/pump-status.service.ts");
+    const second = await db.pumpSensor.create({
+      data: {
+        pumpId: 1, name: "Kedua", type: "WATER_LEVEL", firebasePath: "/telemetry/kedua",
+        loggingEnabled: false, reportingIntervalMs: 1000,
+      },
+    });
+    const pumpPath = "/monitoring_pompa/Pompa";
+    const otherPath = "/monitoring_pompa/Pompa Baru";
+    const firstSensorPath = "/monitoring_air/Lama";
+    const secondSensorPath = "/monitoring_air/Kedua";
+    const foreignPath = "/monitoring_air/Tetangga";
+    const reading = (status: string, metadata: Record<string, unknown> = {}) =>
+      ({ status_pompa: status, updated_at: Date.now(), ...metadata });
+    const nodes = new Map<string, unknown>([
+      [pumpPath, { batas_on: 25, batas_off: 75, obsolete: true }],
+      [firstSensorPath, reading("off", { level_persen: 37 })],
+      [secondSensorPath, reading("on", { level_persen: 21 })],
+      [foreignPath, reading("on")],
+    ]);
+    const writes: string[] = [];
+    const reads: string[] = [];
+    const firebase = {
+      ref(path: string) {
+        return {
+          async get() {
+            reads.push(path);
+            return { val: () => nodes.get(path) ?? null };
+          },
+          async set(payload: Record<string, unknown>) {
+            assert.ok([pumpPath, otherPath].includes(path));
+            writes.push(path);
+            nodes.set(path, payload);
+          },
+        };
+      },
+    } as unknown as Database;
+    const sync = () => syncPumpStatuses(firebase, () => true);
+    const payload = (path = pumpPath) => nodes.get(path) as Record<string, unknown>;
+
+    await sync();
+    assert.deepEqual(reads.sort(), [firstSensorPath, secondSensorPath, pumpPath].sort());
+    const { uptime_ms, ...firstPayload } = payload();
+    assert.ok(typeof uptime_ms === "number" && uptime_ms >= 0);
+    assert.deepEqual(firstPayload, {
+      nama_pompa: "Pompa", status_pompa: "ON", jumlah_sensor: 2, sensor_on: 1, sensor_off: 1,
+      mode: "AUTO", kondisi: "NORMAL", status_sensor: { Lama: "OFF", Kedua: "ON" },
+      level_minimum: 21, level_maksimum: 37, batas_on: 25, batas_off: 75, updated_at: ServerValue.TIMESTAMP,
+    });
+    assert.equal(readPump("Pompa", payload(), new Set(["Lama", "Kedua"]))?.status_pompa, "ON");
+
+    nodes.set(firstSensorPath, reading("ON"));
+    await sync();
+    assert.equal(payload().status_pompa, "ON");
+    assert.equal(payload().sensor_on, 2);
+
+    const { id: pumpId } = await db.fieldPump.findUniqueOrThrow({ where: { id: 1 } });
+    const { id: otherId } = await db.fieldPump.create({
+      data: {
+        fieldId: 1, name: "Pompa Baru", pumpType: "Sentrifugal", powerSource: "Listrik", powerUnit: "kW",
+        power: 1, inlet: 1, outlet: 1, flowRate: 1, maxHead: 1, automatic: true, active: false,
+      },
+    });
+    await sync();
+    assert.equal(payload(otherPath).status_pompa, "OFF");
+    assert.equal(payload(otherPath).jumlah_sensor, 0);
+    const foreign = await db.pumpSensor.create({ data: { pumpId: otherId, name: "Tetangga", type: "WATER_LEVEL" } });
+    nodes.set(firstSensorPath, reading("OFF"));
+    nodes.set(secondSensorPath, reading("OFF"));
+    await sync();
+    assert.equal(payload().status_pompa, "OFF");
+    assert.equal(payload().sensor_off, 2);
+    assert.equal(payload(otherPath).status_pompa, "ON");
+
+    nodes.set(firstSensorPath, reading("ON"));
+    for (const invalid of [
+      null, reading("invalid"), reading("OFF", { sensor_valid: false }),
+      reading("ON", { updated_at: Date.now() - 4000 }),
+    ]) {
+      nodes.set(secondSensorPath, invalid);
+      await sync();
+      assert.equal(payload().status_pompa, "OFF");
+      assert.equal(payload().kondisi, "FAIL_SAFE");
+      assert.equal(payload().sensor_on, 1);
+      assert.equal(payload(otherPath).status_pompa, "ON");
+    }
+
+    await db.pumpSensor.update({ where: { id: second.id }, data: { pumpId: otherId } });
+    await db.pumpSensor.update({ where: { id: foreign.id }, data: { pumpId } });
+    nodes.set(secondSensorPath, reading("OFF"));
+    await sync();
+    assert.deepEqual(payload().status_sensor, { Lama: "ON", Tetangga: "ON" });
+    assert.deepEqual(payload(otherPath).status_sensor, { Kedua: "OFF" });
+    const previousWrites = writes.length;
+    await sync();
+    assert.equal(writes.length, previousWrites + 2);
+    await syncPumpStatuses(firebase, () => false);
+    assert.equal(writes.length, previousWrites + 2);
+    await db.pumpSensor.deleteMany({ where: { id: { in: [second.id, foreign.id] } } });
+    await db.fieldPump.delete({ where: { id: otherId } });
 
     const fast = await db.pumpSensor.update({
       where: { id: old.id }, data: { firebasePath: "/telemetry/fast", loggingIntervalSeconds: 5, retentionDays: 1 },

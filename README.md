@@ -68,6 +68,10 @@ Worker memakai listener realtime Firebase pada path masing-masing sensor dan men
 
 ### Menjalankan worker di production
 
+Worker yang sama memuat ulang relasi pompa dan sensor setiap 5 detik dan menulis ulang perintah ke `/monitoring_pompa/{nama_pompa}`. Gunakan nama Firebase yang unik untuk setiap pompa dan sensor. Di form sensor, isi **Interval kirim perangkat (ms)** sesuai firmware. Sensor lama mendapat nilai awal 5000 ms. Worker menganggap data kedaluwarsa setelah dua interval kirim. Interval penyimpanan histori tetap diatur terpisah.
+
+Jalankan satu instance worker untuk setiap Realtime Database dan berikan akun layanannya akses tulis pada node perintah pompa. Daftar `SENSOR_FIREBASE_PATH_GRANTS` berlaku untuk penyimpanan histori. Firmware pompa harus membaca perintah dari node yang sesuai dengan namanya dan mematikan relay jika perintah kedaluwarsa. Firmware dapat melaporkan keadaan relay aktual melalui path terpisah seperti `/status_relay_pompa/{nama_pompa}`.
+
 Untuk menjalankan Next.js dan worker pada host yang sama, gunakan PM2 dengan Node.js 24. Siapkan `DATABASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS` atau Application Default Credentials dari identitas host, dan `SENSOR_FIREBASE_PATH_GRANTS`. Opsional, gunakan `FIREBASE_DATABASE_URL` untuk mengganti URL Realtime Database khusus worker. Worker memuat `.env` dari direktori aplikasi. PM2 juga dapat mewariskan nilai dari lingkungan layanan.
 
 ```sh
@@ -81,7 +85,7 @@ pm2 logs smartfarm-sensor-logger
 
 Konfigurasikan `pm2 startup` pada host untuk menjalankan kembali kedua proses setelah reboot. Bila Next.js tetap di Firebase App Hosting, jalankan hanya worker dengan `pm2 start ecosystem.config.cjs --only smartfarm-sensor-logger` pada host yang selalu aktif dan terhubung ke PostgreSQL yang sama.
 
-Dashboard Histori Sensor menampilkan heartbeat worker terbaru dan status gangguan. Beberapa instance dapat berjalan bersamaan karena transaksi mengunci baris sensor dan unique index mencegah duplikasi per sensor dan timestamp.
+Dashboard Histori Sensor menampilkan heartbeat worker terbaru dan status gangguan. Transaksi mengunci baris sensor dan unique index mencegah duplikasi per sensor dan timestamp.
 
 Worker mengecek retensi setiap menit dan menghapus hingga 100 pembacaan kedaluwarsa per sensor pada setiap putaran, dalam batch maksimal 10 sensor. Retensi **Tanpa batas** mengecualikan sensor dari cleanup. Penghapusan master sensor melalui manajemen lahan juga menghapus log sensor tersebut melalui foreign key.
 

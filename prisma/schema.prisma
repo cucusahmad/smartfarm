@@ -80,6 +80,7 @@ model PumpSensor {
   name   String
   type   SensorType
   active                 Boolean @default(true)
+  reportingIntervalMs    Int     @default(5000) @map("reporting_interval_ms")
   loggingEnabled         Boolean @default(true) @map("logging_enabled")
   loggingIntervalSeconds Int @default(300) @map("logging_interval_seconds")
   retentionDays          Int? @default(365) @map("retention_days")

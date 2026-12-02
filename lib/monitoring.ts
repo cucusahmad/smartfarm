@@ -46,7 +46,12 @@ function number(value: unknown) {
 }
 
 function power(value: unknown) {
+  if (typeof value === "string") value = value.trim().toUpperCase();
   if (value === "ON" || value === "OFF") return value;
+}
+
+export function readPumpDemand(value: unknown) {
+  return power(record(value)?.status_pompa);
 }
 
 export function readWater(name: string, value: unknown): WaterReading | undefined {

@@ -15,7 +15,7 @@ export async function readPumpStatuses(pumps: {
 
   await Promise.allSettled(registered.map(async ({ name, sensors }) => {
     const response = await fetch(
-      `${firebaseConfig.databaseURL}/monitoring_pompa/${encodeURIComponent(name)}.json`,
+      `${process.env.FIREBASE_DATABASE_URL || firebaseConfig.databaseURL}/monitoring_pompa/${encodeURIComponent(name)}.json`,
       {
         headers: { Authorization: `Bearer ${token.access_token}` },
         cache: "no-store",

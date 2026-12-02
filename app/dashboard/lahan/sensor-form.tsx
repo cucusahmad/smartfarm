@@ -9,7 +9,7 @@ import { SensorLoggingSettings, type LoggingValues } from "./sensor-logging-sett
 
 const labelClass = "grid gap-2 text-sm font-semibold";
 
-type SensorValues = LoggingValues & { id: number; name: string; type: keyof typeof sensorTypes };
+type SensorValues = LoggingValues & { id: number; name: string; type: keyof typeof sensorTypes; reportingIntervalMs: number };
 
 export function SensorForm({ pumpId, sensor }: { pumpId: number; sensor?: SensorValues }) {
   const [error, action, pending] = useActionState(savePumpSensor.bind(null, pumpId, sensor?.id ?? null), "");
@@ -40,6 +40,11 @@ export function SensorForm({ pumpId, sensor }: { pumpId: number; sensor?: Sensor
         <label className={labelClass}>
           Kegunaan
           <Input className="farm-input" value={usage} placeholder="Pilih jenis sensor untuk melihat kegunaannya" readOnly />
+        </label>
+        <label className={labelClass}>
+          Interval kirim perangkat (ms)
+          <Input className="farm-input" name="reportingIntervalMs" type="number" min={1000} max={3600000}
+            defaultValue={sensor?.reportingIntervalMs ?? 5000} required />
         </label>
         <SensorLoggingSettings sensor={sensor} />
         <Button className="farm-button-primary w-fit" type="submit">

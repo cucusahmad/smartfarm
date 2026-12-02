@@ -1,4 +1,4 @@
-﻿"use server";
+"use server";
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -132,6 +132,10 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
   if (!name || name.length > 100 || !isSensorType(type)) {
     return "Isi nama sensor dan pilih jenis sensor yang tersedia.";
   }
+  const reportingIntervalMs = Number(readText(form, "reportingIntervalMs"));
+  if (!Number.isInteger(reportingIntervalMs) || reportingIntervalMs < 1000 || reportingIntervalMs > 3_600_000) {
+    return "Isi interval kirim perangkat antara 1000 dan 3600000 milidetik.";
+  }
   const logging = loggingSettings(form);
   if (!logging) return "Periksa Firebase path, interval logging, dan retensi.";
 
@@ -150,11 +154,11 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
     }
 
     if (id === null) {
-      await tx.pumpSensor.create({ data: { name, type, pumpId, ...logging } });
+      await tx.pumpSensor.create({ data: { name, type, pumpId, reportingIntervalMs, ...logging } });
     } else {
       const result = await tx.pumpSensor.updateMany({
         where: { id, pumpId, pump: { field: { ownerId: user.id } } },
-        data: { name, type, ...logging },
+        data: { name, type, reportingIntervalMs, ...logging },
       });
       if (!result.count) return "Sensor tidak ditemukan.";
     }

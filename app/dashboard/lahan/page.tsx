@@ -188,8 +188,11 @@ export default async function FieldsPage({
                     <li key={pump.id} id={`pompa-${pump.id}`} className="farm-divider scroll-mt-24 rounded-xl border p-4">
                       <details>
                         <summary className="cursor-pointer font-semibold wrap-anywhere">
-                          {pump.name} · {pumpReadings?.get(pump.name)?.status_pompa ?? "Status belum tersedia"}
-                          {pumpReadings?.get(pump.name)?.mode && ` · ${pumpReadings.get(pump.name)?.mode}`}
+                          {pump.name} · {pumpReadings?.get(pump.name)?.stale
+                            ? "Status kedaluwarsa"
+                            : pumpReadings?.get(pump.name)?.status_pompa ?? "Status belum tersedia"}
+                          {!pumpReadings?.get(pump.name)?.stale && pumpReadings?.get(pump.name)?.mode &&
+                            ` · ${pumpReadings.get(pump.name)?.mode}`}
                         </summary>
                         <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
                           {[

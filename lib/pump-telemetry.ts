@@ -6,7 +6,7 @@ export async function readPumpStatuses(pumps: {
   name: string;
   sensors: { name: string }[];
 }[]) {
-  const readings = new Map<string, PumpReading>();
+  const readings = new Map<string, PumpReading & { stale: boolean }>();
   const registered = pumps.filter(({ name }) => firebaseDeviceKey(name));
   if (!registered.length) return readings;
 
@@ -24,7 +24,10 @@ export async function readPumpStatuses(pumps: {
     );
     if (!response.ok) return;
     const reading = readPump(name, await response.json(), new Set(sensors.map((sensor) => sensor.name)));
-    if (reading) readings.set(name, reading);
+    if (!reading) return;
+    const updatedAt = reading.updated_at ?? 0;
+    const timestamp = updatedAt < 1e12 ? updatedAt * 1000 : updatedAt;
+    readings.set(name, { ...reading, stale: timestamp < Date.now() - 15_000 });
   }));
   return readings;
 }

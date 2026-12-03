@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { Prisma } from "@/app/generated/prisma/client";
 import { db } from "@/lib/db";
+import { firebaseDeviceKey } from "@/lib/monitoring";
 import { currentUser } from "@/lib/session";
 import { isPaddyType } from "./paddy-types";
 import { pumpMeasurements, pumpPowerSources, pumpPowerUnits } from "./pump-fields";
@@ -87,6 +88,9 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
       !["automatic", "manual"].includes(mode) || !["on", "off"].includes(status)) {
     return "Periksa kembali identitas dan pengaturan pompa.";
   }
+  if (!firebaseDeviceKey(name)) {
+    return "Gunakan nama pompa yang sama dengan key di Firebase, tanpa titik, #, $, kurung siku, atau garis miring.";
+  }
 
   const measurements = pumpMeasurements.map(({ key }) => readText(form, key).replace(",", "."));
   if (measurements.some((value) => !/^\d{1,10}(?:\.\d{1,4})?$/.test(value) || Number(value) <= 0)) {
@@ -102,6 +106,12 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
   const error = await saveDevice(async (tx) => {
     const field = await tx.farmField.findUnique({ where: { id: fieldId, ownerId: user.id }, select: { id: true } });
     if (!field) return "Lahan tidak ditemukan.";
+
+    const conflictingPump = await tx.fieldPump.findFirst({
+      where: { name, id: id === null ? undefined : { not: id } },
+      select: { id: true },
+    });
+    if (conflictingPump) return "Nama pompa tidak tersedia. Gunakan key Firebase yang unik.";
 
     const ownedPumps = await tx.fieldPump.findMany({
       where: { field: { ownerId: user.id }, id: id === null ? undefined : { not: id } },

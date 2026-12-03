@@ -31,7 +31,8 @@ export function PumpForm({ fieldId, pump }: { fieldId: number; pump?: PumpValues
       <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
         <label className={labelClass}>
           Nama pompa
-          <Input className="farm-input" name="name" defaultValue={pump?.name} maxLength={100} required />
+          <Input className="farm-input" name="name" defaultValue={pump?.name} placeholder="Contoh: pompa01" maxLength={100} required />
+          <span className="farm-text-muted text-xs font-normal">Samakan dengan key di monitoring_pompa pada Firebase.</span>
         </label>
         <label className={labelClass}>
           Jenis pompa

@@ -6,13 +6,12 @@ export type Pump = {
   name: string;
   active: boolean;
   automatic: boolean;
-  sensors: { id: number; name: string; type: keyof typeof sensorTypes }[];
+  sensors: { id: number; name: string; type: keyof typeof sensorTypes; active: boolean; reportingIntervalMs: number }[];
 };
 
 export type Reading = WaterReading & { receivedAt: number };
 export type Connection = "loading" | "ready" | "error";
 
-const offlineAfterMs = 120_000;
 const dateTime = new Intl.DateTimeFormat("id-ID", {
   dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Jakarta",
 });
@@ -22,9 +21,9 @@ export function timestamp(value?: number) {
   return value < 1e12 ? value * 1000 : value;
 }
 
-export function isOnline(value: number | undefined, now: number) {
+export function isOnline(value: number | undefined, now: number, offlineAfterMs: number) {
   const time = timestamp(value);
-  return time > 0 && Math.abs(now - time) < offlineAfterMs;
+  return time > 0 && time - now <= 5000 && now - time < offlineAfterMs;
 }
 
 export function formatUpdatedAt(value?: number) {

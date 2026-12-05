@@ -25,7 +25,7 @@ export default async function DashboardPage() {
           name: true,
           active: true,
           automatic: true,
-          sensors: { orderBy: { id: "asc" }, select: { id: true, name: true, type: true } },
+          sensors: { orderBy: { id: "asc" }, select: { id: true, name: true, type: true, active: true, reportingIntervalMs: true } },
         },
       },
     },

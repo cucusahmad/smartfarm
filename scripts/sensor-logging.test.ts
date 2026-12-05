@@ -82,25 +82,30 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
       },
     });
     const pumpPath = "/monitoring_pompa/Pompa";
+    const relayPath = "/status_relay_pompa/Pompa";
     const otherPath = "/monitoring_pompa/Pompa Baru";
     const firstSensorPath = "/monitoring_air/Lama";
     const secondSensorPath = "/monitoring_air/Kedua";
     const foreignPath = "/monitoring_air/Tetangga";
     const reading = (status: string, metadata: Record<string, unknown> = {}) =>
       ({ status_pompa: status, updated_at: Date.now(), ...metadata });
+    const firstRelayAt = Date.now() - 1000;
     const nodes = new Map<string, unknown>([
       [pumpPath, { batas_on: 25, batas_off: 75, obsolete: true }],
+      [relayPath, reading("ON", { updated_at: firstRelayAt })],
       [firstSensorPath, reading("off", { level_persen: 37 })],
       [secondSensorPath, reading("on", { level_persen: 21 })],
       [foreignPath, reading("on")],
     ]);
     const writes: string[] = [];
     const reads: string[] = [];
+    let onPumpRead: (() => Promise<unknown>) | undefined;
     const firebase = {
       ref(path: string) {
         return {
           async get() {
             reads.push(path);
+            if (path === pumpPath && onPumpRead) await onPumpRead();
             return { val: () => nodes.get(path) ?? null };
           },
           async set(payload: Record<string, unknown>) {
@@ -114,8 +119,20 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     const sync = () => syncPumpStatuses(firebase, () => true);
     const payload = (path = pumpPath) => nodes.get(path) as Record<string, unknown>;
 
+    const flow = await db.pumpSensor.create({ data: { pumpId: 1, name: "Debit", type: "WATER_FLOW" } });
+    const flowMeasuredAt = new Date(firstRelayAt - 1000);
+    await db.sensorLog.create({ data: { sensorId: flow.id, recordedAt: flowMeasuredAt, data: { debit_l_min: 23.5 } } });
     await sync();
-    assert.deepEqual(reads.sort(), [firstSensorPath, secondSensorPath, pumpPath].sort());
+    assert.deepEqual(reads.sort(), [firstSensorPath, secondSensorPath, pumpPath, relayPath].sort());
+    const initial = await db.actuatorHistory.findFirstOrThrow({ where: { pumpId: 1 } });
+    assert.equal(initial.status, "ON");
+    assert.equal(initial.initial, true);
+    assert.equal(initial.recordedAt.getTime(), firstRelayAt);
+    assert.equal(initial.address, "A");
+    assert.equal(initial.power.toString(), "1");
+    assert.equal(initial.measuredFlowRate, 23.5);
+    assert.deepEqual(initial.flowMeasuredAt, flowMeasuredAt);
+    await db.pumpSensor.delete({ where: { id: flow.id } });
     const { uptime_ms, ...firstPayload } = payload();
     assert.ok(typeof uptime_ms === "number" && uptime_ms >= 0);
     assert.deepEqual(firstPayload, {
@@ -129,6 +146,7 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     await sync();
     assert.equal(payload().status_pompa, "ON");
     assert.equal(payload().sensor_on, 2);
+    assert.equal(await db.actuatorHistory.count({ where: { pumpId: 1 } }), 1);
 
     const { id: pumpId } = await db.fieldPump.findUniqueOrThrow({ where: { id: 1 } });
     const { id: otherId } = await db.fieldPump.create({
@@ -147,6 +165,14 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.equal(payload().status_pompa, "OFF");
     assert.equal(payload().sensor_off, 2);
     assert.equal(payload(otherPath).status_pompa, "ON");
+    assert.equal(await db.actuatorHistory.count({ where: { pumpId } }), 1);
+    nodes.set(relayPath, reading("OFF"));
+    await sync();
+    const transitions = await db.actuatorHistory.findMany({ where: { pumpId }, orderBy: { id: "asc" } });
+    assert.deepEqual(transitions.map(({ status, initial }) => ({ status, initial })), [
+      { status: "ON", initial: true },
+      { status: "OFF", initial: false },
+    ]);
 
     nodes.set(firstSensorPath, reading("ON"));
     for (const invalid of [
@@ -160,6 +186,38 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
       assert.equal(payload().sensor_on, 1);
       assert.equal(payload(otherPath).status_pompa, "ON");
     }
+
+    nodes.set(firstSensorPath, reading("OFF", { level_persen: 91 }));
+    nodes.set(secondSensorPath, reading("OFF", { level_persen: 85 }));
+    onPumpRead = () => db.fieldPump.update({ where: { id: pumpId }, data: { automatic: false, active: true } });
+    reads.length = 0;
+    await sync();
+    onPumpRead = undefined;
+    assert.deepEqual(Object.keys(payload()).sort(), Object.keys({ uptime_ms, ...firstPayload }).sort());
+    assert.deepEqual({ ...payload(), uptime_ms }, {
+      ...firstPayload, uptime_ms, mode: "MANUAL", status_pompa: "ON",
+      sensor_on: 0, sensor_off: 2, status_sensor: { Lama: "OFF", Kedua: "OFF" },
+      level_minimum: 85, level_maksimum: 91,
+    });
+    assert.ok([firstSensorPath, secondSensorPath, pumpPath].every((path) => reads.includes(path)));
+    nodes.set(secondSensorPath, null);
+    await sync();
+    assert.equal(payload().status_pompa, "ON");
+    assert.equal(payload().kondisi, "NORMAL");
+    nodes.set(firstSensorPath, reading("ON"));
+    nodes.set(secondSensorPath, reading("ON"));
+    await db.fieldPump.update({ where: { id: pumpId }, data: { active: false } });
+    await sync();
+    assert.equal(payload().mode, "MANUAL");
+    assert.equal(payload().status_pompa, "OFF");
+    await db.fieldPump.update({ where: { id: pumpId }, data: { automatic: true } });
+    await sync();
+    assert.equal(payload().mode, "AUTO");
+    assert.equal(payload().status_pompa, "ON");
+    nodes.set(secondSensorPath, null);
+    await sync();
+    assert.equal(payload().mode, "AUTO");
+    assert.equal(payload().kondisi, "FAIL_SAFE");
 
     await db.pumpSensor.update({ where: { id: second.id }, data: { pumpId: otherId } });
     await db.pumpSensor.update({ where: { id: foreign.id }, data: { pumpId } });

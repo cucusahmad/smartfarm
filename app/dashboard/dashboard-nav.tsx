@@ -10,6 +10,7 @@ const items = [
   { href: "/dashboard/lahan", segment: "lahan", label: "Manajemen lahan", icon: MapPin },
   { href: "/dashboard/monitoring", segment: "monitoring", label: "Monitoring lahan", icon: Activity },
   { href: "/dashboard/sensor-history", segment: "sensor-history", label: "Histori Sensor", icon: History },
+  { href: "/dashboard/actuator-history", segment: "actuator-history", label: "Histori Aktuator", icon: History },
 ];
 
 export function DashboardNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: () => void }) {

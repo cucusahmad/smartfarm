@@ -72,6 +72,10 @@ Worker yang sama memuat ulang relasi pompa dan sensor setiap 5 detik dan menulis
 
 Jalankan satu instance worker untuk setiap Realtime Database dan berikan akun layanannya akses tulis pada node perintah pompa. Daftar `SENSOR_FIREBASE_PATH_GRANTS` berlaku untuk penyimpanan histori. Firmware pompa harus membaca perintah dari node yang sesuai dengan namanya dan mematikan relay jika perintah kedaluwarsa. Firmware dapat melaporkan keadaan relay aktual melalui path terpisah seperti `/status_relay_pompa/{nama_pompa}`.
 
+Di Live Monitor, pilih **Manual** lalu **Nyalakan (ON)** atau **Matikan (OFF)**. Peralihan ke mode manual dimulai dari OFF. Worker menerbitkan pilihan itu dengan `mode: "MANUAL"` pada siklus berikutnya. Mode **Otomatis** memakai permintaan sensor dan mematikan pompa jika data sensor terkait tidak valid atau kedaluwarsa.
+
+Untuk menampilkan baterai dan RSSI, sertakan `baterai_persen` (0–100), `baterai_volt` (V), dan `rssi_dbm` (dBm) pada payload Firebase bersama `updated_at`. Sensor air memakai `/monitoring_air/{nama_sensor}`; sensor lain dapat memakai `/monitoring_sensor/{nama_sensor}`. Keduanya menyertakan `nama_sensor`. Node pompa menerbitkan telemetri dan `status_pompa` aktual (ON/OFF) di `/status_relay_pompa/{nama_pompa}`. Node pompa perlu melapor sebelum ambang kedaluwarsa 15 detik. Field `online: false` atau `offline: true` langsung menandai node offline. Baterai dan RSSI ditampilkan saat telemetri node masih berlaku.
+
 Untuk menjalankan Next.js dan worker pada host yang sama, gunakan PM2 dengan Node.js 24. Siapkan `DATABASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS` atau Application Default Credentials dari identitas host, dan `SENSOR_FIREBASE_PATH_GRANTS`. Opsional, gunakan `FIREBASE_DATABASE_URL` untuk mengganti URL Realtime Database khusus worker. Worker memuat `.env` dari direktori aplikasi. PM2 juga dapat mewariskan nilai dari lingkungan layanan.
 
 ```sh

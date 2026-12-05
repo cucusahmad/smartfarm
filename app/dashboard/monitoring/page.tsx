@@ -27,7 +27,7 @@ export default async function MonitoringPage() {
           automatic: true,
           sensors: {
             orderBy: { id: "asc" },
-            select: { id: true, name: true, type: true },
+            select: { id: true, name: true, type: true, active: true, reportingIntervalMs: true },
           },
         },
       },

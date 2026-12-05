@@ -1,6 +1,7 @@
 import { ServerValue, type Database } from "firebase-admin/database";
 import { db } from "../lib/db.ts";
-import { firebaseDeviceKey, readPumpDemand } from "../lib/monitoring.ts";
+import { firebaseDeviceKey, readNodeTelemetry, readPumpDemand } from "../lib/monitoring.ts";
+import { measurementKeys } from "../lib/sensor-logging-policy.ts";
 
 const futureToleranceMs = 5000;
 
@@ -49,15 +50,19 @@ function countNames(devices: { name: string }[]) {
 export async function syncPumpStatuses(database: Database, canWrite: () => boolean) {
   const pumps = await db.fieldPump.findMany({
     select: {
+      id: true,
       name: true,
-      field: { select: { name: true } },
-      sensors: { select: { name: true, active: true, reportingIntervalMs: true } },
+      power: true,
+      powerUnit: true,
+      flowRate: true,
+      field: { select: { id: true, name: true, address: true } },
+      sensors: { where: { type: { not: "WATER_FLOW" } }, select: { name: true, active: true, reportingIntervalMs: true } },
     },
   });
   const pumpNames = countNames(pumps);
   const sensorNames = countNames(pumps.flatMap(({ sensors }) => sensors));
 
-  await Promise.all(pumps.map(async ({ name, field, sensors }) => {
+  await Promise.all(pumps.map(async ({ id, name, power, powerUnit, flowRate, field, sensors }) => {
     const path = `/monitoring_pompa/${name}`;
     const context = { pompa: name, lahan: field.name, path, sensor: sensors.map((sensor) => sensor.name) };
     if (!firebaseDeviceKey(name) || pumpNames.get(name) !== 1) {
@@ -83,10 +88,10 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
     const off = states.filter(({ status }) => status === "OFF").length;
     const reasons = states.flatMap(({ name, reason }) => reason ? [`${name}: ${reason}`] : []);
     if (!states.length) reasons.push("tidak ada sensor terkait");
-    const status = reasons.length === 0 && on > 0 ? "ON" : "OFF";
     const levels = states.flatMap(({ level }) => level === undefined ? [] : [level]);
     const details = {
-      ...context, status_sensor: states, sensor_on: on, sensor_off: off, keputusan: status, fail_safe: reasons,
+      ...context, status_sensor: states, sensor_on: on, sensor_off: off,
+      masalah_sensor: reasons,
     };
     const ref = database.ref(path);
     try {
@@ -94,32 +99,94 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
         console.warn("Penulisan pompa dilewati karena Firebase tidak terhubung atau worker berhenti", details);
         return;
       }
-      // Existing pump-level thresholds are metadata. Retain only these configuration fields.
       const previous = await ref.get().then((snapshot) => snapshot.val(), () => null);
-      const batasOn = finiteNumber(previous?.batas_on);
-      const batasOff = finiteNumber(previous?.batas_off);
-      if (!canWrite()) {
-        console.warn("Penulisan pompa dilewati karena Firebase tidak terhubung atau worker berhenti", details);
-        return;
-      }
+      // Read dashboard settings after telemetry so a mode change during collection takes effect.
+      const control = await db.fieldPump.findUnique({
+        where: { id, name },
+        select: { active: true, automatic: true },
+      });
+      if (!control || !canWrite()) return;
+
+      const { active, automatic } = control;
+      const running = automatic ? reasons.length === 0 && on > 0 : active;
+      const status = running ? "ON" : "OFF";
+      const mode = automatic ? "AUTO" : "MANUAL";
+      const condition = automatic && reasons.length ? "FAIL_SAFE" : "NORMAL";
       await ref.set({
         nama_pompa: name,
         status_pompa: status,
-        jumlah_sensor: states.length,
-        sensor_on: on,
-        sensor_off: off,
-        mode: "AUTO",
-        kondisi: reasons.length ? "FAIL_SAFE" : "NORMAL",
-        status_sensor: Object.fromEntries(states.flatMap(({ name, status }) => status ? [[name, status]] : [])),
-        ...(levels.length ? { level_minimum: Math.min(...levels), level_maksimum: Math.max(...levels) } : {}),
-        ...(batasOn !== undefined ? { batas_on: batasOn } : {}),
-        ...(batasOff !== undefined ? { batas_off: batasOff } : {}),
+        mode,
+        kondisi: condition,
         uptime_ms: Math.floor(process.uptime() * 1000),
         updated_at: ServerValue.TIMESTAMP,
+        jumlah_sensor: sensors.length,
+        sensor_on: on,
+        sensor_off: off,
+        status_sensor: Object.fromEntries(states.flatMap(({ name, status }) => status ? [[name, status]] : [])),
+        level_minimum: levels.length ? Math.min(...levels) : null,
+        level_maksimum: levels.length ? Math.max(...levels) : null,
+        batas_on: finiteNumber(previous?.batas_on) ?? null,
+        batas_off: finiteNumber(previous?.batas_off) ?? null,
       });
-      console.info("Penulisan pompa berhasil", details);
+      console.info("Penulisan pompa berhasil", { ...details, keputusan: status, mode, kondisi: condition });
     } catch (error) {
       console.error("Penulisan pompa gagal", { ...details, error: error instanceof Error ? error.name : "UnknownError" });
+    }
+    try {
+      if (!canWrite()) return;
+      const snapshot = await database.ref(`/status_relay_pompa/${name}`).get();
+      const telemetry = readNodeTelemetry(snapshot.val());
+      const updatedAt = telemetry?.updatedAt;
+      if (!telemetry?.pumpStatus || telemetry.online === false || updatedAt === undefined ||
+          !Number.isSafeInteger(updatedAt) || updatedAt < 1e9) return;
+      const timestamp = updatedAt < 1e12 ? updatedAt * 1000 : updatedAt;
+      const age = Date.now() - timestamp;
+      if (age >= 15_000 || age < -futureToleranceMs) return;
+      const recordedAt = new Date(timestamp);
+      const status = telemetry.pumpStatus;
+      await db.$transaction(async (tx) => {
+        // Serialize history writes for the same pump across worker instances.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(4157, ${id}::integer)`;
+        const latest = await tx.actuatorHistory.findFirst({
+          where: { pumpId: id },
+          orderBy: { id: "desc" },
+          select: { status: true, recordedAt: true },
+        });
+        if (latest && (latest.status === status || latest.recordedAt >= recordedAt)) return;
+        const flowLogs = await tx.sensorLog.findMany({
+          where: {
+            sensor: { pumpId: id, type: "WATER_FLOW", active: true },
+            recordedAt: { gte: new Date(recordedAt.getTime() - 120_000), lte: recordedAt },
+          },
+          orderBy: { recordedAt: "desc" },
+          take: 1,
+          select: { data: true, recordedAt: true },
+        });
+        const flowLog = flowLogs[0];
+        const data = flowLog?.data as Record<string, unknown> | undefined;
+        const measuredFlowRate = measurementKeys.WATER_FLOW
+          .map((key) => finiteNumber(data?.[key]))
+          .find((value) => value !== undefined && value >= 0);
+        await tx.actuatorHistory.create({
+          data: {
+            fieldId: field.id,
+            pumpId: id,
+            pumpName: name,
+            fieldName: field.name,
+            address: field.address,
+            status,
+            initial: !latest,
+            power,
+            powerUnit,
+            flowRate,
+            measuredFlowRate,
+            flowMeasuredAt: measuredFlowRate === undefined ? undefined : flowLog.recordedAt,
+            recordedAt,
+          },
+        });
+      });
+    } catch (error) {
+      console.error("Pencatatan histori aktuator gagal", { ...details, error: error instanceof Error ? error.name : "UnknownError" });
     }
   }));
 }

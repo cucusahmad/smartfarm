@@ -1,5 +1,14 @@
 type PowerStatus = "ON" | "OFF";
 
+export type NodeTelemetry = {
+  batteryPercent?: number;
+  batteryVoltage?: number;
+  rssi?: number;
+  online?: boolean;
+  updatedAt?: number;
+  pumpStatus?: PowerStatus;
+};
+
 export type WaterReading = {
   nama_sensor: string;
   jarak_cm: number;
@@ -43,6 +52,23 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function number(value: unknown) {
   if (typeof value === "number" && Number.isFinite(value)) return value;
+}
+
+export function readNodeTelemetry(value: unknown): NodeTelemetry | undefined {
+  const data = record(value);
+  if (!data) return;
+  const percent = number(data.baterai_persen ?? data.battery_percent);
+  const voltage = number(data.baterai_volt ?? data.battery_voltage);
+  const rssi = number(data.rssi_dbm ?? data.rssi);
+  return {
+    batteryPercent: percent !== undefined && percent >= 0 && percent <= 100 ? percent : undefined,
+    batteryVoltage: voltage !== undefined && voltage >= 0 ? voltage : undefined,
+    rssi: rssi !== undefined && rssi < 0 ? rssi : undefined,
+    online: data.offline === true || data.status === "OFFLINE" ? false :
+      typeof data.online === "boolean" ? data.online : undefined,
+    updatedAt: number(data.updated_at),
+    pumpStatus: power(data.status_pompa),
+  };
 }
 
 function power(value: unknown) {

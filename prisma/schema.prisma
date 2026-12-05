@@ -34,8 +34,38 @@ model FarmField {
   soilType   String
   paddyType  PaddyType
   pumps      FieldPump[]
+  actuatorHistory ActuatorHistory[]
 
   @@index([ownerId])
+}
+
+enum PumpRelayStatus {
+  ON
+  OFF
+
+  @@map("PumpCommandStatus")
+}
+
+model ActuatorHistory {
+  id          BigInt            @id @default(autoincrement())
+  fieldId     Int
+  field       FarmField         @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  pumpId      Int
+  pumpName    String
+  fieldName   String
+  address     String
+  status      PumpRelayStatus
+  initial     Boolean
+  power       Decimal           @db.Decimal(14, 4)
+  powerUnit   String
+  flowRate    Decimal           @db.Decimal(14, 4)
+  measuredFlowRate Float?
+  flowMeasuredAt   DateTime?
+  recordedAt  DateTime
+
+  @@index([pumpId, id])
+  @@index([fieldId, id])
+  @@map("actuator_history")
 }
 
 model FieldPump {

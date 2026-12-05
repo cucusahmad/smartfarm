@@ -6,7 +6,7 @@ import {
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import type { PumpReading, WaterReading } from "@/lib/monitoring";
+import type { NodeTelemetry, PumpReading, WaterReading } from "@/lib/monitoring";
 import { sensorTypes } from "../lahan/sensor-types";
 import { formatUpdatedAt, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
 import styles from "./water-tank.module.css";
@@ -86,7 +86,7 @@ export const MonitorSummary = memo(function MonitorSummary({
     { label: "Total Sensor", value: total, detail: "Sensor terpasang", icon: Gauge, color: "bg-slate-100 text-slate-700" },
     { label: "Sensor Online", value: available ? online : "—", detail: "Telemetri terkini", icon: Radio, color: "bg-emerald-50 text-[#059669]" },
     { label: "Membutuhkan Air", value: available ? needsWater : "—", detail: "Sensor meminta pompa ON", icon: Droplet, color: "bg-amber-50 text-amber-700" },
-    { label: "Status Pompa", value: available && pumpsReporting ? `${pumpsOn} ON` : "—", detail: `${pumpTotal} pompa terpasang`, icon: Power, color: "bg-emerald-50 text-[#059669]" },
+    { label: "Perintah Pompa", value: available && pumpsReporting ? `${pumpsOn} ON` : "—", detail: `${pumpTotal} pompa terpasang`, icon: Power, color: "bg-emerald-50 text-[#059669]" },
   ];
 
   return (
@@ -120,12 +120,24 @@ function Metrics({ values }: { values: [string, ReactNode][] }) {
   );
 }
 
+function nodeMetrics(node?: NodeTelemetry): [string, ReactNode][] {
+  const battery = [
+    node?.batteryPercent === undefined ? undefined : `${node.batteryPercent}%`,
+    node?.batteryVoltage === undefined ? undefined : `${node.batteryVoltage} V`,
+  ].filter(Boolean).join(" · ");
+
+  return [
+    ["Baterai panel surya", battery || undefined],
+    ["Kekuatan sinyal", node?.rssi === undefined ? undefined : `${node.rssi} dBm`],
+  ];
+}
+
 export const PumpMonitorCard = memo(function PumpMonitorCard({
-  pump, reading, online,
+  pump, reading, workerOnline, node, nodeOnline, children,
 }: {
-  pump: Pump; reading?: PumpReading; online: boolean;
+  pump: Pump; reading?: PumpReading; workerOnline: boolean; node?: NodeTelemetry; nodeOnline: boolean; children: ReactNode;
 }) {
-  const telemetry = online ? reading : undefined;
+  const telemetry = workerOnline ? reading : undefined;
   const running = telemetry?.status_pompa === "ON";
   const missing = reading?.kondisi === "SENSOR_HILANG";
 
@@ -139,9 +151,12 @@ export const PumpMonitorCard = memo(function PumpMonitorCard({
           <div className="min-w-0">
             <h4 className="text-lg font-semibold wrap-anywhere">{pump.name}</h4>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {reading && <DeviceStatusBadge status={reading.status_pompa} pulse={running} />}
-              {reading?.mode && <DeviceStatusBadge status={reading.mode} />}
-              {!online && <DeviceStatusBadge status="OFFLINE" />}
+              <DeviceStatusBadge status={nodeOnline ? "ONLINE" : node?.updatedAt || node?.online === false ? "OFFLINE" : "KONEKSI_TIDAK_DIKETAHUI"} />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-slate-600">
+              <span>Perintah worker</span>
+              {telemetry ? <DeviceStatusBadge status={telemetry.status_pompa} pulse={running} /> : <span>—</span>}
+              {telemetry?.mode && <DeviceStatusBadge status={telemetry.mode} />}
             </div>
             <p className="mt-2 text-sm text-slate-600">Kondisi perangkat <span className="font-semibold text-slate-800">{missing ? "Sensor hilang" : telemetry?.kondisi?.replaceAll("_", " ") ?? "—"}</span></p>
           </div>
@@ -161,15 +176,18 @@ export const PumpMonitorCard = memo(function PumpMonitorCard({
             ["Batas pengisian OFF", measurement(telemetry?.batas_off, "%")],
             ["Pembaruan terakhir", formatUpdatedAt(reading?.updated_at)],
             ["Uptime", measurement(telemetry?.uptime_ms === undefined ? undefined : Math.floor(telemetry.uptime_ms / 1000), " dtk")],
+            ["Status relay", nodeOnline ? node?.pumpStatus : undefined],
+            ...nodeMetrics(nodeOnline ? node : undefined),
           ]} />
         </div>
       </div>
       {missing && (
         <p className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm font-medium text-amber-900">
           <AlertTriangle size={18} className="shrink-0" aria-hidden="true" />
-          {online ? "Pompa melaporkan sensor hilang. Sebagian pembacaan mungkin tidak tersedia." : "Kondisi terakhir yang tercatat adalah sensor hilang."}
+          {workerOnline ? "Pompa melaporkan sensor hilang. Sebagian pembacaan mungkin tidak tersedia." : "Kondisi terakhir yang tercatat adalah sensor hilang."}
         </p>
       )}
+      {children}
       {!!telemetry && Object.keys(telemetry.status_sensor).length > 0 && (
         <details className="mt-4 border-t border-slate-200 pt-3 text-sm">
           <summary className="cursor-pointer font-medium text-slate-700">Status sensor menurut pompa</summary>
@@ -286,9 +304,9 @@ const SensorRealtimeChart = memo(function SensorRealtimeChart({ history, online 
 });
 
 export const WaterSensorCard = memo(function WaterSensorCard({
-  sensor, pumpName, reading, online, history,
+  sensor, pumpName, reading, node, online, history,
 }: {
-  sensor: Pump["sensors"][number]; pumpName: string; reading?: WaterReading; online: boolean; history: Reading[];
+  sensor: Pump["sensors"][number]; pumpName: string; reading?: WaterReading; node?: NodeTelemetry; online: boolean; history: Reading[];
 }) {
   const current = online ? reading : undefined;
   const invalid = !!current && (current.tinggi_air_cm < 0 || current.jarak_cm < 0);
@@ -311,13 +329,12 @@ export const WaterSensorCard = memo(function WaterSensorCard({
             <p className="text-sm text-slate-600">{sensorTypes[sensor.type].name} · {pumpName}</p>
           </div>
         </div>
-        {isWaterSensor && (
-          <div className="flex flex-wrap gap-1.5">
-            <DeviceStatusBadge status={online ? "ONLINE" : "OFFLINE"} />
-            {current && <DeviceStatusBadge status={invalid ? "ERROR" : current.status} />}
-          </div>
-        )}
+        <div className="flex flex-wrap gap-1.5">
+          <DeviceStatusBadge status={!sensor.active ? "NONAKTIF" : online ? "ONLINE" : "OFFLINE"} />
+          {current && <DeviceStatusBadge status={invalid ? "ERROR" : current.status} />}
+        </div>
       </header>
+      <Metrics values={nodeMetrics(online ? node : undefined)} />
       {isWaterSensor ? (
         <>
           <WaterTankGauge level={gaugeReading?.level_persen} height={gaugeReading?.tinggi_air_cm} stored={stored !== undefined}

@@ -6,7 +6,7 @@ import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "rec
 import { sensorTypes } from "../lahan/sensor-types";
 import { updateFieldPump } from "../lahan/actions";
 import { Button } from "@/components/ui/button";
-import type { PumpReading, WaterReading } from "@/lib/monitoring";
+import type { NodeTelemetry, PumpReading, WaterReading } from "@/lib/monitoring";
 import { GeistSans } from "geist/font/sans";
 import { isOnline, latestReadings, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
 import { LiveMonitorHeader, MonitorSummary, PumpMonitorCard, WaterSensorCard } from "./monitor-components";
@@ -57,6 +57,8 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
   useEffect(() => { initialPumpsRef.current = initialPumps; }, [initialPumps]);
   const [livePumps, setLivePumps] = useState<Pump[] | null>(null);
   const [readings, setReadings] = useState(new Map<string, WaterReading>());
+  const [sensorNodes, setSensorNodes] = useState(new Map<string, NodeTelemetry>());
+  const [pumpNodes, setPumpNodes] = useState(new Map<string, NodeTelemetry>());
   const [history, setHistory] = useState(new Map<string, Reading[]>());
   const [pumpReadings, setPumpReadings] = useState(new Map<string, PumpReading>());
   const [connection, setConnection] = useState<Connection>("loading");
@@ -81,11 +83,18 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
     events.onmessage = (event: MessageEvent<string>) => {
       clearTimeout(errorTimer);
       errorTimer = undefined;
-      const data = JSON.parse(event.data) as { readings: WaterReading[]; pumpReadings: PumpReading[] };
+      const data = JSON.parse(event.data) as {
+        readings: WaterReading[];
+        pumpReadings: PumpReading[];
+        sensorNodes?: [string, NodeTelemetry][];
+        pumpNodes?: [string, NodeTelemetry][];
+      };
       const receivedAt = Date.now();
       const next = new Map(data.readings.map((reading) => [reading.nama_sensor, { ...reading, receivedAt }]));
 
       setReadings((previous) => latestReadings(previous, data.readings, (reading) => reading.nama_sensor));
+      setSensorNodes(new Map(data.sensorNodes ?? []));
+      setPumpNodes(new Map(data.pumpNodes ?? []));
       setPumpReadings((previous) => latestReadings(previous, data.pumpReadings, (reading) => reading.nama_pompa));
       setHistory((previous) => {
         const updated = new Map(previous);
@@ -128,6 +137,11 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
     sensor.type === "WATER_LEVEL" && readings.has(sensor.name)).length;
   const sensorStatus = connection === "loading" ? "Menunggu data" : "Data belum tersedia";
 
+  function onPumpSaved(updated: Pick<Pump, "id" | "active" | "automatic">) {
+    setLivePumps((current) => (current ?? initialPumps).map((item) =>
+      item.id === updated.id ? { ...item, ...updated } : item));
+  }
+
   if (dashboard) {
     const waterSensors = sensors.filter((sensor) => sensor.type === "WATER_LEVEL");
 
@@ -145,10 +159,7 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
           <h3 className="font-bold">Kontrol pompa</h3>
           {!!pumps.length && <p className="farm-text-muted text-sm">Perubahan disimpan sebagai pengaturan pompa di database.</p>}
           {pumps.length ? pumps.map((pump) => (
-              <PumpControls key={pump.id} pump={pump} reading={pumpReadings.get(pump.name)} onSaved={(updated) => {
-              setLivePumps((current) => (current ?? initialPumps).map((item) =>
-                item.id === updated.id ? { ...item, ...updated } : item));
-            }} />
+            <PumpControls key={pump.id} pump={pump} reading={pumpReadings.get(pump.name)} onSaved={onPumpSaved} />
           )) : <p className="farm-text-muted text-sm">Belum ada pompa di lahan ini.</p>}
         </section>
       </div>
@@ -234,7 +245,8 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
               updatedAt={lastUpdate} onFullscreen={toggleFullscreen} onClose={close} />
             <div className="mx-auto w-full max-w-[100rem] space-y-5 px-4 py-5 sm:px-8 sm:py-7">
               {fullscreenError && <p role="status" className="text-sm text-slate-700">Mode layar penuh tidak tersedia di browser ini.</p>}
-              <LiveReadings pumps={pumps} readings={readings} history={history} pumpReadings={pumpReadings} connection={connection} now={now} />
+              <LiveReadings pumps={pumps} readings={readings} history={history} pumpReadings={pumpReadings}
+                sensorNodes={sensorNodes} pumpNodes={pumpNodes} connection={connection} now={now} onPumpSaved={onPumpSaved} />
             </div>
           </div>
         )}
@@ -243,9 +255,10 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
   );
 }
 
-function PumpControls({ pump, reading, onSaved }: {
+function PumpControls({ pump, reading, onSaved, compact = false }: {
   pump: Pump;
   reading?: PumpReading;
+  compact?: boolean;
   onSaved: (pump: Pick<Pump, "id" | "active" | "automatic">) => void;
 }) {
   const [pending, setPending] = useState(false);
@@ -266,11 +279,11 @@ function PumpControls({ pump, reading, onSaved }: {
   }
 
   return (
-    <div className="farm-divider space-y-3 rounded-xl border p-3 text-sm">
-      <h4 className="font-semibold wrap-anywhere">{pump.name}</h4>
-      <p className="farm-text-muted">
+    <div className={compact ? "space-y-3 border-t border-slate-200 pt-4 text-sm" : "farm-divider space-y-3 rounded-xl border p-3 text-sm"}>
+      {!compact && <h4 className="font-semibold wrap-anywhere">{pump.name}</h4>}
+      {!compact && <p className="farm-text-muted">
         Status perangkat {reading?.status_pompa ?? "belum tersedia"}{reading?.mode && ` · ${reading.mode}`}
-      </p>
+      </p>}
       <div role="group" aria-label={`Mode operasi ${pump.name}`} className="grid grid-cols-2 gap-2">
         {[true, false].map((automatic) => (
           <Button key={String(automatic)} type="button" variant={pump.automatic === automatic ? "outline" : "ghost"}
@@ -280,11 +293,18 @@ function PumpControls({ pump, reading, onSaved }: {
           </Button>
         ))}
       </div>
-      <Button type="button" className="w-full" disabled={pending || pump.automatic}
-        onClick={() => void save({ active: !pump.active })}>
-        {pump.automatic ? "Kontrol manual nonaktif" : pump.active ? "Matikan pompa" : "Nyalakan pompa"}
-      </Button>
-      <p role="status" className="farm-text-muted">{pending ? "Menyimpan…" : message}</p>
+      {!pump.automatic && (
+        <div role="group" aria-label={`Perintah manual ${pump.name}`} className="grid grid-cols-2 gap-2">
+          {[true, false].map((active) => (
+            <Button key={String(active)} type="button" variant={pump.active === active ? "default" : "outline"}
+              disabled={pending} aria-pressed={pump.active === active}
+              onClick={() => { if (pump.active !== active) void save({ active }); }}>
+              {active ? "Nyalakan (ON)" : "Matikan (OFF)"}
+            </Button>
+          ))}
+        </div>
+      )}
+      <p role="status" className={compact ? "text-slate-600" : "farm-text-muted"}>{pending ? "Menyimpan…" : message}</p>
     </div>
   );
 }
@@ -299,13 +319,16 @@ function latestUpdate(readings: WaterReading[], pumpReadings: PumpReading[]) {
   return last || undefined;
 }
 
-function LiveReadings({ pumps, readings, history, pumpReadings, connection, now }: {
+function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pumpNodes, connection, now, onPumpSaved }: {
   pumps: Pump[];
   readings: Map<string, WaterReading>;
   history: Map<string, Reading[]>;
   pumpReadings: Map<string, PumpReading>;
+  sensorNodes: Map<string, NodeTelemetry>;
+  pumpNodes: Map<string, NodeTelemetry>;
   connection: Connection;
   now: number;
+  onPumpSaved: (pump: Pick<Pump, "id" | "active" | "automatic">) => void;
 }) {
   if (connection === "loading") {
     return (
@@ -324,14 +347,20 @@ function LiveReadings({ pumps, readings, history, pumpReadings, connection, now 
 
   const sensorItems = pumps.flatMap((pump) => pump.sensors.map((sensor) => {
     const reading = sensor.type === "WATER_LEVEL" ? readings.get(sensor.name) : undefined;
-    return { sensor, reading, pumpName: pump.name, online: connection === "ready" && isOnline(reading?.updated_at, now) };
+    const node = sensorNodes.get(sensor.name);
+    const online = sensor.active && connection === "ready" && node?.online !== false &&
+      isOnline(node?.updatedAt, now, 2 * sensor.reportingIntervalMs);
+    return { sensor, reading, node, pumpName: pump.name, online };
   }));
   const onlineSensors = sensorItems.filter(({ online }) => online);
   const pumpItems = pumps.map((pump) => {
     const reading = pumpReadings.get(pump.name);
-    return { pump, reading, online: connection === "ready" && isOnline(reading?.updated_at, now) };
+    const node = pumpNodes.get(pump.name);
+    const workerOnline = connection === "ready" && isOnline(reading?.updated_at, now, 15_000);
+    const nodeOnline = connection === "ready" && node?.online !== false && isOnline(node?.updatedAt, now, 15_000);
+    return { pump, reading, workerOnline, node, nodeOnline };
   });
-  const onlinePumps = pumpItems.filter(({ online }) => online);
+  const onlinePumps = pumpItems.filter(({ workerOnline }) => workerOnline);
 
   return (
     <>
@@ -346,17 +375,20 @@ function LiveReadings({ pumps, readings, history, pumpReadings, connection, now 
         pumpsReporting={onlinePumps.length} pumpTotal={pumps.length} connection={connection} />
       <section aria-label="Monitoring pompa" className="space-y-3">
         <h3 className="flex items-center gap-2 text-lg font-semibold"><Radio size={19} className="text-[#059669]" aria-hidden="true" /> Monitoring Pompa</h3>
-        {pumpItems.length ? pumpItems.map(({ pump, reading, online }) => (
-          <PumpMonitorCard key={pump.id} pump={pump} reading={reading} online={online} />
+        {pumpItems.length ? pumpItems.map(({ pump, reading, workerOnline, node, nodeOnline }) => (
+          <PumpMonitorCard key={pump.id} pump={pump} reading={reading} workerOnline={workerOnline}
+            node={node} nodeOnline={nodeOnline}>
+            <PumpControls pump={pump} onSaved={onPumpSaved} compact />
+          </PumpMonitorCard>
         )) : <EmptyState>Belum ada pompa di lahan ini.</EmptyState>}
       </section>
-      <section aria-label="Monitoring sensor air" className="space-y-3">
-        <h3 className="flex items-center gap-2 text-lg font-semibold"><Waves size={19} className="text-[#059669]" aria-hidden="true" /> Monitoring Sensor Air</h3>
+      <section aria-label="Monitoring sensor" className="space-y-3">
+        <h3 className="flex items-center gap-2 text-lg font-semibold"><Waves size={19} className="text-[#059669]" aria-hidden="true" /> Monitoring Sensor</h3>
         {sensorItems.length ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {sensorItems.map(({ sensor, reading, pumpName, online }) => (
+            {sensorItems.map(({ sensor, reading, node, pumpName, online }) => (
               <WaterSensorCard key={sensor.id} sensor={sensor} pumpName={pumpName} online={online}
-                reading={reading}
+                reading={reading} node={node}
                 history={sensor.type === "WATER_LEVEL" ? history.get(sensor.name) ?? emptyHistory : emptyHistory} />
             ))}
           </div>

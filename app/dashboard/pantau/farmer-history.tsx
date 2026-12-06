@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import type { HistoryPoint } from "@/components/sensor-history-chart";
+import styles from "./farmer-monitor.module.css";
 
 const SensorHistoryChart = dynamic(
   () => import("@/components/sensor-history-chart").then((module) => module.SensorHistoryChart),
@@ -31,10 +32,10 @@ export function FarmerHistory({ sensorId }: { sensorId: number }) {
   }, [sensorId, hours, request]);
 
   return (
-    <div className="mt-3 space-y-3">
-      <label className="grid gap-1 font-semibold">
+    <div className={styles.history}>
+      <label className={styles.filter}>
         Rentang riwayat
-        <select className="min-h-12 w-full rounded-xl border border-green-300 bg-white px-3"
+        <select className={styles.select}
           value={hours} onChange={(event) => setHours(event.target.value)}>
           <option value="1">1 jam terakhir</option>
           <option value="24">24 jam terakhir</option>
@@ -45,9 +46,9 @@ export function FarmerHistory({ sensorId }: { sensorId: number }) {
         result.points.length > 0 ? <SensorHistoryChart points={result.points} parameter="tinggi air (cm)" />
           : <p>Belum ada catatan ketinggian air pada rentang ini.</p>
       ) : (
-        <div>
+        <div className={styles.historyError}>
           <p role="alert">Riwayat air gagal dimuat.</p>
-          <button type="button" className="min-h-12 font-bold text-green-800 underline"
+          <button type="button" className={styles.button}
             onClick={() => setRetry((attempt) => attempt + 1)}>Coba lagi</button>
         </div>
       )}

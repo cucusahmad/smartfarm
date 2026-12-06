@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { GeistSans } from "geist/font/sans";
 import { db } from "@/lib/db";
 import { fieldScope, requireUser } from "@/lib/session";
 import { FarmerMonitor } from "./farmer-monitor";
@@ -15,5 +16,5 @@ export default async function FarmerMonitorPage() {
     select: { id: true, name: true },
   });
 
-  return <FarmerMonitor fields={fields} username={user.username} />;
+  return <FarmerMonitor fields={fields} username={user.username} fontClassName={GeistSans.className} />;
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSelectedLayoutSegment } from "next/navigation";
-import { Activity, History, LayoutDashboard, MapPin, Sprout, Users, ShieldCheck } from "lucide-react";
+import { Activity, Download, History, LayoutDashboard, MapPin, Sprout, Users, ShieldCheck } from "lucide-react";
 import type { UserRole } from "@/app/generated/prisma/enums";
 import { Button } from "@/components/ui/button";
 
@@ -15,6 +15,7 @@ const items = [
   { href: "/dashboard/monitoring", segment: "monitoring", label: "Live Monitor", icon: Activity },
   { href: "/dashboard/sensor-history", segment: "sensor-history", label: "Histori Sensor", icon: History },
   { href: "/dashboard/actuator-history", segment: "actuator-history", label: "History Pompa", icon: History },
+  { href: "https://drive.google.com/file/d/1nVPxjN0tHlYH5SYO0osOrDLSxhY-TVDY/view?usp=sharing", segment: undefined, label: "Firmware Installer", icon: Download },
 ];
 
 export function DashboardNav({ role, collapsed, onNavigate }: { role: UserRole; collapsed: boolean; onNavigate: () => void }) {

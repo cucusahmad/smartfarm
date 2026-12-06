@@ -94,12 +94,13 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
       masalah_sensor: reasons,
     };
     const ref = database.ref(path);
+    let tahap = "transaksi PostgreSQL";
     try {
       if (!canWrite()) {
         console.warn("Penulisan pompa dilewati karena Firebase tidak terhubung atau worker berhenti", details);
         return;
       }
-      await db.$transaction(async (tx) => {
+      const result = await db.$transaction(async (tx) => {
         // Serialize Firebase commands with dashboard mode changes and other workers.
         await tx.$queryRaw`SELECT id FROM "FieldPump" WHERE id = ${id} FOR UPDATE`;
         const control = await tx.fieldPump.findUnique({
@@ -112,6 +113,7 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
         const status = runtime.runningSince ? "ON" : "OFF";
         const mode = control.automatic ? "AUTO" : "MANUAL";
         const condition = control.automatic && status === "OFF" && reasons.length ? "FAIL_SAFE" : "NORMAL";
+        tahap = "penulisan Firebase";
         await ref.set({
           nama_pompa: name,
           status_pompa: status,
@@ -130,14 +132,22 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
           batas_off: sharedThresholds ? batas_off : null,
           batas_unit: sharedThresholds ? "cm" : null,
         });
+        tahap = "penyimpanan runtime PostgreSQL";
         if (runtime.runningSince !== control.runningSince ||
             runtime.countdownStartedAt !== control.countdownStartedAt || runtime.offAt !== control.offAt) {
           await tx.fieldPump.update({ where: { id }, data: runtime });
         }
-        console.info("Penulisan pompa berhasil", { ...details, keputusan: status, mode, kondisi: condition });
+        tahap = "commit PostgreSQL";
+        return { keputusan: status, mode, kondisi: condition };
       }, { timeout: 15_000 });
+      if (result) console.info("Penulisan pompa berhasil", { ...details, ...result });
     } catch (error) {
-      console.error("Penulisan pompa gagal", { ...details, error: error instanceof Error ? error.name : "UnknownError" });
+      const code = error instanceof Error && "code" in error && typeof error.code === "string"
+        ? error.code
+        : undefined;
+      console.error("Penulisan pompa gagal", {
+        ...details, tahap, error: error instanceof Error ? error.name : "UnknownError", kode: code,
+      });
     }
     try {
       if (!canWrite()) return;

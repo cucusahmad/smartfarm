@@ -56,6 +56,16 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
       INSERT INTO "PumpSensor" ("pumpId",name,type) VALUES (1,'Lama','WATER_LEVEL');
     `);
     for (const entry of entries.slice(loggingMigration)) {
+      if (entry.endsWith("_poktan_petani_profiles")) {
+        await setup.query(`
+          INSERT INTO "User" (username, "passwordHash", name, phone, role)
+            VALUES ('test-poktan', 'unused', 'Poktan Uji', NULL, 'POKTAN');
+          INSERT INTO "User" (username, "passwordHash", name, phone, role, "poktanId")
+            SELECT '081234567890', 'unused', 'Petani Uji', '081234567890', 'PETANI', id
+            FROM "User" WHERE username = 'test-poktan';
+          UPDATE "FarmField" SET "farmerId" = (SELECT id FROM "User" WHERE username = '081234567890') WHERE id = 1;
+        `);
+      }
       await setup.query(await readFile(new URL(entry + "/migration.sql", migrations), "utf8"));
     }
     url.searchParams.set("schema", schema);
@@ -88,7 +98,8 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     const secondSensorPath = "/monitoring_air/Kedua";
     const foreignPath = "/monitoring_air/Tetangga";
     const reading = (status: string, metadata: Record<string, unknown> = {}) =>
-      ({ status_pompa: status, updated_at: Date.now(), ...metadata });
+      // Simulate a connected sensor reporting fresh data unless a timestamp is explicitly supplied.
+      ({ status_pompa: status, get updated_at() { return Date.now(); }, ...metadata });
     const firstRelayAt = Date.now() - 1000;
     const nodes = new Map<string, unknown>([
       [pumpPath, { batas_on: 25, batas_off: 75, obsolete: true }],
@@ -166,7 +177,7 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.equal(payload().sensor_off, 2);
     assert.equal(payload(otherPath).status_pompa, "ON");
     assert.equal(await db.actuatorHistory.count({ where: { pumpId } }), 1);
-    nodes.set(relayPath, reading("OFF"));
+    nodes.set(relayPath, reading("OFF", { updated_at: Date.now() }));
     await sync();
     const transitions = await db.actuatorHistory.findMany({ where: { pumpId }, orderBy: { id: "asc" } });
     assert.deepEqual(transitions.map(({ status, initial }) => ({ status, initial })), [
@@ -324,20 +335,29 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     const passwordHash = await hashPassword("12345678");
     assert.equal(await verifyPassword("12345678", passwordHash), true);
     assert.equal(await verifyPassword("12345679", passwordHash), false);
-    const group = await db.user.create({ data: { username: "test-poktan", passwordHash } });
-    assert.equal(group.role, "POKTAN");
-    const farmer = await db.user.create({
-      data: { username: "081234567890", passwordHash, role: "PETANI", poktanId: group.id },
+    const group = await db.poktan.findFirstOrThrow({ where: { user: { username: "test-poktan" } } });
+    const farmer = await db.petani.findFirstOrThrow({ where: { user: { username: "081234567890" } } });
+    assert.equal(group.namaPoktan, "Poktan Uji");
+    assert.equal(farmer.namaPetani, "Petani Uji");
+    assert.equal(farmer.noHp, "081234567890");
+    assert.equal(farmer.poktanId, group.id);
+    const farmerAccount = await db.user.findUniqueOrThrow({ where: { username: "081234567890" } });
+    assert.equal(farmer.userId, farmerAccount.id);
+    assert.ok(farmerAccount.createdAt instanceof Date);
+    assert.equal(farmerAccount.deletedAt, null);
+    assert.equal((await db.farmField.findUniqueOrThrow({ where: { id: 1 } })).farmerId, farmer.id);
+    const noLogin = await db.petani.create({
+      data: { poktanId: group.id, namaPetani: "Petani tanpa akun", noHp: "081111111111", alamat: "Alamat uji" },
     });
-    await db.farmField.update({ where: { id: 1 }, data: { ownerId: group.id, farmerId: farmer.id } });
+    assert.equal(noLogin.userId, null);
 
     assert.equal((await ownedSensor({ farmerId: farmer.id }, fast.id))?.id, fast.id);
-    assert.equal(await ownedSensor({ farmerId: farmer.id + 1 }, fast.id), null);
-    assert.equal(await ownedSensor({ ownerId: group.id + 1 }, fast.id), null);
+    assert.equal(await ownedSensor({ farmerId: noLogin.id }, fast.id), null);
+    assert.equal(await ownedSensor({ ownerId: group.userId! }, fast.id), null);
     assert.equal((await sensorHistorySummary({}, fast.id, range, "level_persen")).total, 2);
     assert.equal((await sensorHistorySummary({ farmerId: farmer.id }, fast.id, range, "level_persen")).total, 2);
-    assert.equal((await sensorHistorySummary({ farmerId: farmer.id + 1 }, fast.id, range, "level_persen")).total, 0);
-    assert.equal(await db.sensorLog.count({ where: historyWhere({ farmerId: farmer.id + 1 }, fast.id, range) }), 0);
+    assert.equal((await sensorHistorySummary({ farmerId: noLogin.id }, fast.id, range, "level_persen")).total, 0);
+    assert.equal(await db.sensorLog.count({ where: historyWhere({ farmerId: noLogin.id }, fast.id, range) }), 0);
 
     const now = new Date();
     await db.sensorLog.createMany({ data: [fast, slow, unlimited].map((sensor) => ({

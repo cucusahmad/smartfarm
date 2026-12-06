@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
-import { db } from "@/lib/db";
-import { requireManager } from "@/lib/session";
+﻿import { db } from "@/lib/db";
+import { requireSuperadmin } from "@/lib/superadmin";
 import { AccountDirectory } from "./account-directory";
 
 export const instant = false;
@@ -8,17 +7,14 @@ export const instant = false;
 export default async function AccountsPage({ searchParams }: {
   searchParams: Promise<{ edit?: string; status?: string }>;
 }) {
-  const user = await requireManager();
-  if (user.role !== "SUPERADMIN") redirect("/dashboard");
-
+  const actor = await requireSuperadmin();
   const [accounts, { edit, status }] = await Promise.all([
     db.user.findMany({
-      where: { role: { in: ["SUPERADMIN", "POKTAN"] } },
-      orderBy: { username: "asc" },
-      select: { id: true, name: true, username: true, phone: true, role: true },
+      orderBy: [{ deletedAt: { sort: "asc", nulls: "first" } }, { username: "asc" }],
+      select: { id: true, username: true, role: true, createdAt: true, deletedAt: true },
     }),
     searchParams,
   ]);
 
-  return <AccountDirectory kind="staff" accounts={accounts} edit={edit} saved={status === "saved"} />;
+  return <AccountDirectory accounts={accounts} edit={edit} status={status} actorId={actor.id} />;
 }

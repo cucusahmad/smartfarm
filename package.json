@@ -9,6 +9,7 @@
     "start": "next start",
     "start:all": "concurrently --kill-others --names NEXT,WORKER --prefix-colors cyan,green \"npm run start\" \"npm run worker:sensors\"",
     "lint": "eslint",
+    "db:seed": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON prisma/seed.ts",
     "worker:sensors": "npm run worker",
     "test:sensors": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-isolation=none scripts/sensor-logging.test.ts",
     "postinstall": "prisma skills sync || exit 0",

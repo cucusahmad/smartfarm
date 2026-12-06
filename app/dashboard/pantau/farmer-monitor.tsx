@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Droplet, History, House, Sprout, UserRound, Waves } from "lucide-react";
-import type { NodeTelemetry, WaterReading } from "@/lib/monitoring";
+import type { NodeTelemetry, PumpReading, WaterReading } from "@/lib/monitoring";
 import { updateFieldPump } from "../lahan/actions";
 import { isOnline, timestamp, type Connection, type Pump } from "../monitoring/monitor-data";
 import { FarmerHistory } from "./farmer-history";
@@ -10,8 +10,10 @@ import styles from "./farmer-monitor.module.css";
 
 type Field = { id: number; name: string };
 type Sensor = Pump["sensors"][number];
+type PumpSettings = Pick<Pump, "id" | "automatic" | "active">;
 type LiveData = {
   readings: WaterReading[];
+  pumpReadings: PumpReading[];
   sensorNodes: [string, NodeTelemetry][];
   pumpNodes: [string, NodeTelemetry][];
 };
@@ -32,6 +34,7 @@ const conditions = {
 const card = "min-w-0 rounded-2xl border border-green-100 bg-white p-4 shadow-sm sm:p-5";
 const button = "min-h-12 rounded-xl px-3 py-2 font-bold focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
 const secondary = button + " border border-green-200 bg-green-50 text-green-950";
+const selected = button + " border border-green-800 bg-green-800 text-white";
 
 export function FarmerMonitor({ fields, username }: { fields: Field[]; username: string }) {
   const [fieldId, setFieldId] = useState(fields[0]?.id);
@@ -137,6 +140,7 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
   const currentReadings = new Map(live?.readings.map((reading) => [reading.nama_sensor, reading]));
   const sensorNodes = new Map(live?.sensorNodes);
   const pumpNodes = new Map(live?.pumpNodes);
+  const pumpCommands = new Map(live?.pumpReadings.map((reading) => [reading.nama_pompa, reading]));
   const sensors = pumps.flatMap(({ sensors }) => sensors.map((sensor) => {
     const current = currentReadings.get(sensor.name);
     const node = sensorNodes.get(sensor.name);
@@ -153,7 +157,11 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
   const pumpItems = pumps.map((pump) => {
     const node = pumpNodes.get(pump.name);
     const online = connection === "ready" && node?.online !== false && isOnline(node?.updatedAt, now, 15_000);
-    return { pump, node, online, actual: online ? node?.pumpStatus : undefined };
+    const command = pumpCommands.get(pump.name);
+    const synced = connection === "ready" && !!command && isOnline(command.updated_at, now, 15_000) &&
+      command.mode === (pump.automatic ? "AUTO" : "MANUAL") &&
+      (pump.automatic || command.status_pompa === (pump.active ? "ON" : "OFF"));
+    return { pump, online, actual: online ? node?.pumpStatus : undefined, synced };
   });
   const running = pumpItems.filter(({ actual }) => actual === "ON").length;
   const stopped = pumpItems.some(({ pump, actual }) =>
@@ -167,6 +175,10 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
       : water.every(({ reading }) => reading?.status === "PENUH")
         ? { ...conditions.PENUH, text: "Air sudah penuh di semua titik pemantauan." }
         : { ...conditions.NORMAL, text: "Kondisi air lahan Anda mencukupi." };
+
+  function onPumpSaved(updated: PumpSettings) {
+    setPumps((current) => current.map((pump) => pump.id === updated.id ? { ...pump, ...updated } : pump));
+  }
 
   return (
     <>
@@ -192,8 +204,7 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
         <h2 className="text-xl font-bold">Pompa air</h2>
         {connection === "loading" && !pumps.length && <p role="status">Memuat pompa…</p>}
         {connection === "ready" && !pumps.length && <p className={card}>Belum ada pompa di lahan ini.</p>}
-        {pumpItems.map((item) => <PumpCard key={item.pump.id} {...item} connection={connection} now={now}
-          onSaved={(updated) => setPumps((previous) => previous.map((pump) => pump.id === updated.id ? { ...pump, ...updated } : pump))} />)}
+        {pumpItems.map((item) => <PumpCard key={item.pump.id} {...item} connection={connection} onSaved={onPumpSaved} />)}
       </section>
       {view === "Beranda" && connection !== "loading" && (
         <>
@@ -246,45 +257,28 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
   );
 }
 
-function PumpCard({ pump, node, online, actual, connection, now, onSaved }: {
+function PumpCard({ pump, online, actual, synced, connection, onSaved }: {
   pump: Pump;
-  node?: NodeTelemetry;
   online: boolean;
   actual?: "ON" | "OFF";
+  synced: boolean;
   connection: Connection;
-  now: number;
-  onSaved: (pump: Pick<Pump, "id" | "automatic" | "active">) => void;
+  onSaved: (pump: PumpSettings) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const savingRef = useRef(false);
-  const [target, setTarget] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [request, setRequest] = useState<{ active: boolean; savedAt: number }>();
-  const currentRequest = !pump.automatic && request?.active === pump.active ? request : undefined;
-  const matches = actual === (pump.active ? "ON" : "OFF");
-  const confirmed = !!currentRequest && matches && timestamp(node?.updatedAt) >= currentRequest.savedAt;
-  const waiting = !pump.automatic && (currentRequest ? !confirmed : !matches);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
 
   async function save(change: { automatic: boolean } | { active: boolean }) {
-    if (savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    setError("");
+    setPending(true);
+    setMessage("");
     try {
-      const result = await updateFieldPump(pump.id, change);
-      if (!result) {
-        setError("Perintah tidak bisa disimpan. Periksa mode pompa, lalu coba lagi.");
-        return;
-      }
-      const { savedAt, ...updated } = result;
-      onSaved(updated);
-      setRequest("active" in change ? { active: change.active, savedAt } : undefined);
+      const updated = await updateFieldPump(pump.id, change);
+      if (updated) onSaved(updated);
+      else setMessage("Pengaturan berubah atau pompa tidak tersedia.");
     } catch {
-      setError("Perintah belum bisa dipastikan tersimpan. Periksa sambungan dan status pompa.");
+      setMessage("Perintah gagal disimpan. Coba lagi.");
     } finally {
-      savingRef.current = false;
-      setSaving(false);
+      setPending(false);
     }
   }
 
@@ -302,54 +296,23 @@ function PumpCard({ pump, node, online, actual, connection, now, onSaved }: {
           <p className="text-sm text-slate-700">{connection === "loading" ? "Memeriksa sambungan…" : online ? "Pompa terhubung" : "Pompa tidak terhubung"}</p>
         </div>
       </div>
-      <fieldset className="mt-4" disabled={saving || connection !== "ready"}>
-        <legend className="mb-2 font-semibold">Mode pompa</legend>
-        <div className="grid grid-cols-2 gap-2">
-          {[true, false].map((automatic) => (
-            <button key={String(automatic)} type="button" aria-pressed={pump.automatic === automatic}
-              className={secondary + " aria-pressed:bg-green-800 aria-pressed:text-white"}
-              onClick={() => { if (pump.automatic !== automatic) void save({ automatic }); }}>
-              {automatic ? "OTOMATIS" : "MANUAL"}
-            </button>
-          ))}
+      <div role="group" aria-label={`Mode pompa ${pump.name}`} className="mt-3 grid grid-cols-2 gap-2">
+        <button type="button" className={pump.automatic ? selected : secondary} aria-pressed={pump.automatic}
+          disabled={pending} onClick={() => { if (!pump.automatic) void save({ automatic: true }); }}>Otomatis</button>
+        <button type="button" className={pump.automatic ? secondary : selected} aria-pressed={!pump.automatic}
+          disabled={pending} onClick={() => { if (pump.automatic) void save({ automatic: false }); }}>Manual</button>
+      </div>
+      {!pump.automatic && (
+        <div role="group" aria-label={`Perintah manual ${pump.name}`} className="mt-2 grid grid-cols-2 gap-2">
+          <button type="button" className={pump.active ? selected : secondary} aria-pressed={pump.active}
+            disabled={pending} onClick={() => { if (!pump.active) void save({ active: true }); }}>Nyalakan (ON)</button>
+          <button type="button" className={pump.active ? secondary : selected} aria-pressed={!pump.active}
+            disabled={pending} onClick={() => { if (pump.active) void save({ active: false }); }}>Matikan (OFF)</button>
         </div>
-      </fieldset>
-      <p className="mt-2 text-slate-700">{pump.automatic
-        ? "Pompa akan menyala dan mati secara otomatis sesuai kebutuhan air."
-        : "Anda bisa menyalakan atau mematikan pompa."}</p>
-      <div className="mt-3 grid gap-2">
-        {[true, false].map((active) => (
-          <button key={String(active)} type="button" disabled={pump.automatic || saving || connection !== "ready"}
-            className={button + (active ? " bg-green-700 text-white" : " bg-red-700 text-white")}
-            onClick={() => { setTarget(active); dialog.current?.showModal(); }}>
-            {active ? "NYALAKAN POMPA" : "MATIKAN POMPA"}
-          </button>
-        ))}
-      </div>
-      <div className="text-sm" role="status">
-        {saving && <p className="mt-2">Mengirim perintah…</p>}
-        {error && <p className="mt-2 font-semibold text-red-800">{error}</p>}
-        {!saving && waiting && <p className="mt-2 font-semibold text-orange-900">
-          {currentRequest && now - currentRequest.savedAt >= 25_000 ? "Pompa belum merespons perintah." : "Menunggu respons pompa"}
-        </p>}
-        {!saving && confirmed && !currentRequest.active && <p className="mt-2 text-green-900">Pompa telah dimatikan.</p>}
-      </div>
-      <dialog ref={dialog} aria-label="Konfirmasi perintah pompa"
-        className="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-2xl bg-white p-5 text-slate-950 shadow-xl backdrop:bg-black/50">
-        <form onSubmit={(event) => {
-          event.preventDefault();
-          dialog.current?.close();
-          if (!pump.automatic && connection === "ready") void save({ active: target });
-        }}>
-          <p className="text-xl font-bold">{target ? "Nyalakan pompa?" : "Matikan pompa?"}</p>
-          <p className="mt-1 wrap-anywhere">{pump.name}</p>
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            <button type="button" className={secondary} autoFocus onClick={() => dialog.current?.close()}>Batal</button>
-            <button type="submit" className={button + (target ? " bg-green-700 text-white" : " bg-red-700 text-white")}
-              disabled={pump.automatic || saving || connection !== "ready"}>{target ? "Ya, nyalakan" : "Ya, matikan"}</button>
-          </div>
-        </form>
-      </dialog>
+      )}
+      <p role="status" className="mt-2 text-sm text-slate-700">
+        {pending ? "Menyimpan…" : message || (synced ? "Tersinkron ke Firebase." : "Menunggu sinkronisasi Worker ke Firebase.")}
+      </p>
     </article>
   );
 }

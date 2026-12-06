@@ -14,13 +14,14 @@ export async function POST(request: Request) {
   }
 
   try {
-    const user = await db.user.findUnique({ where: { username: username.trim() } });
+    const user = await db.user.findUnique({ where: { username: username.trim(), deletedAt: null } });
     if (user && await verifyPassword(password, user.passwordHash)) {
       const token = randomBytes(32).toString("base64url");
       await db.session.create({
         data: { tokenHash: hashToken(token), userId: user.id, expiresAt: new Date(Date.now() + sessionSeconds * 1000) },
       });
-      const response = new NextResponse(null, { status: 303, headers: { Location: "/dashboard" } });
+      const location = user.role === "PETANI" ? "/dashboard/pantau" : "/dashboard";
+      const response = new NextResponse(null, { status: 303, headers: { Location: location } });
       response.cookies.set(sessionCookie, token, {
         httpOnly: true,
         sameSite: "lax",

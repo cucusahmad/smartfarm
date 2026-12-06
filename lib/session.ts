@@ -17,8 +17,8 @@ export async function currentUser() {
 
   await connection();
   const session = await db.session.findUnique({
-    where: { tokenHash: hashToken(token), expiresAt: { gt: new Date() } },
-    select: { user: { select: { id: true, username: true, role: true } } },
+    where: { tokenHash: hashToken(token), expiresAt: { gt: new Date() }, user: { deletedAt: null } },
+    select: { user: { select: { id: true, username: true, role: true, petani: { select: { id: true } } } } },
   });
   return session?.user ?? null;
 }
@@ -33,15 +33,17 @@ export async function requireUser() {
 
 export async function requireManager() {
   const user = await requireUser();
-  if (user.role === "PETANI") redirect("/dashboard");
+  if (user.role === "PETANI") redirect("/dashboard/pantau");
   return user;
 }
 
 export function fieldScope(user: SessionUser) {
   if (user.role === "SUPERADMIN") return {};
-  return user.role === "PETANI" ? { farmerId: user.id } : { ownerId: user.id };
+  return user.role === "PETANI"
+    ? { farmerId: user.petani?.id ?? "00000000-0000-0000-0000-000000000000" }
+    : { ownerId: user.id, owner: { deletedAt: null, poktan: { isNot: null } } };
 }
 
 export function farmerScope(user: SessionUser) {
-  return { role: "PETANI" as const, ...(user.role === "POKTAN" ? { poktanId: user.id } : {}) };
+  return user.role === "POKTAN" ? { poktan: { userId: user.id } } : {};
 }

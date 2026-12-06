@@ -8,7 +8,7 @@ import { isPaddyType, paddyTypes, type PaddyType } from "./paddy-types";
 
 type Field = {
   id: number;
-  farmerId: number | null;
+  farmerId: string | null;
   name: string;
   area: string;
   address: string;
@@ -17,9 +17,11 @@ type Field = {
   paddyType: PaddyType;
 };
 
-type Farmer = { id: number; name: string | null; username: string; poktan: { name: string | null; username: string } | null };
+type Farmer = { id: string; namaPetani: string; poktan: { namaPoktan: string } };
 
-export function FieldForm({ field, farmers, showGroup }: { field?: Field; farmers: Farmer[]; showGroup: boolean }) {
+export function FieldForm({ field, farmers, showGroup, defaultFarmerId }: {
+  field?: Field; farmers: Farmer[]; showGroup: boolean; defaultFarmerId?: string;
+}) {
   const [error, action, pending] = useActionState(saveField.bind(null, field?.id ?? null), "");
   const [paddyType, setPaddyType] = useState<PaddyType | "">(field?.paddyType ?? "");
   return (
@@ -27,11 +29,11 @@ export function FieldForm({ field, farmers, showGroup }: { field?: Field; farmer
       <fieldset disabled={pending} className="grid min-w-0 gap-4 sm:grid-cols-2">
         <label className="grid min-w-0 gap-2 text-sm font-semibold sm:col-span-2">
           Pemilik lahan
-          <select className="farm-input min-h-11 w-full rounded-md border px-3" name="farmerId" defaultValue={field?.farmerId ?? ""} required={!field || field.farmerId !== null}>
+          <select className="farm-input min-h-11 w-full rounded-md border px-3" name="farmerId" defaultValue={field?.farmerId ?? defaultFarmerId ?? ""} required={!field || field.farmerId !== null}>
             <option value="" disabled={!field || field.farmerId !== null}>{field ? "Pemilik belum ditetapkan" : "Pilih petani"}</option>
             {farmers.map((farmer) => (
               <option key={farmer.id} value={farmer.id}>
-                {farmer.name || farmer.username}{showGroup && farmer.poktan ? " ? " + (farmer.poktan.name || farmer.poktan.username) : ""}
+                {farmer.namaPetani}{showGroup ? " · " + farmer.poktan.namaPoktan : ""}
               </option>
             ))}
           </select>

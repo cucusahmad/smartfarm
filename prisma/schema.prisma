@@ -20,15 +20,49 @@ model User {
   passwordHash String
   sessions     Session[]
   role         UserRole @default(POKTAN)
-  name         String?
-  phone        String?
-  poktanId     Int?
-  poktan       User? @relation("PoktanMembers", fields: [poktanId], references: [id], onDelete: Restrict)
-  members      User[] @relation("PoktanMembers")
+  createdAt    DateTime @default(now()) @map("created_at")
+  deletedAt    DateTime? @map("deleted_at")
+  poktan       Poktan?
+  petani       Petani?
   fields       FarmField[] @relation("ManagedFields")
-  ownedFields  FarmField[] @relation("FarmerFields")
+}
+
+model Poktan {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  namaPoktan   String   @map("nama_poktan")
+  namaKetua    String   @map("nama_ketua")
+  noHp         String   @map("no_hp")
+  desa         String
+  kecamatan    String
+  kabupaten    String
+  provinsi     String
+  alamat       String
+  userId       Int?     @unique @map("user_id")
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  petani       Petani[]
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("poktan")
+}
+
+model Petani {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  poktanId     String   @map("poktan_id") @db.Uuid
+  poktan       Poktan   @relation(fields: [poktanId], references: [id], onDelete: Restrict)
+  namaPetani   String   @map("nama_petani")
+  nik          String?
+  noHp         String   @map("no_hp")
+  alamat       String
+  userId       Int?     @unique @map("user_id")
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  statusAktif  Boolean  @default(true) @map("status_aktif")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  fields       FarmField[]
 
   @@index([poktanId])
+  @@map("petani")
 }
 
 enum PaddyType {
@@ -42,8 +76,8 @@ model FarmField {
   id         Int       @id @default(autoincrement())
   ownerId    Int
   owner      User      @relation("ManagedFields", fields: [ownerId], references: [id], onDelete: Cascade)
-  farmerId   Int?
-  farmer     User?     @relation("FarmerFields", fields: [farmerId], references: [id], onDelete: SetNull)
+  farmerId   String?   @db.Uuid
+  farmer     Petani?   @relation(fields: [farmerId], references: [id], onDelete: SetNull)
   name       String
   area       Decimal   @db.Decimal(14, 2)
   address    String

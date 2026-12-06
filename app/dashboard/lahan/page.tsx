@@ -35,32 +35,33 @@ type ManagementView = keyof typeof managementLabels;
 export default async function FieldsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; lahan?: string; kelola?: string; pompa?: string; edit?: string }>;
+  searchParams: Promise<{ status?: string; lahan?: string; kelola?: string; pompa?: string; edit?: string; pemilik?: string }>;
 }) {
   const user = await requireManager();
 
-  const [{ status, lahan, kelola, pompa, edit }, fields, farmers] = await Promise.all([
+  const [{ status, lahan, kelola, pompa, edit, pemilik }, fields, farmers] = await Promise.all([
     searchParams,
     db.farmField.findMany({
       where: fieldScope(user),
       orderBy: { id: "desc" },
       select: {
         id: true, name: true, area: true, address: true, commodity: true, soilType: true, paddyType: true, farmerId: true,
-        farmer: { select: { name: true, username: true } },
+        farmer: { select: { namaPetani: true } },
         pumps: {
           orderBy: { id: "desc" },
           include: { sensors: { orderBy: { id: "desc" } } },
         },
       },
     }),
-    db.user.findMany({
+    db.petani.findMany({
       where: farmerScope(user),
-      orderBy: [{ name: "asc" }, { username: "asc" }],
-      select: { id: true, name: true, username: true, poktan: { select: { name: true, username: true } } },
+      orderBy: { namaPetani: "asc" },
+      select: { id: true, namaPetani: true, poktan: { select: { namaPoktan: true, userId: true } } },
     }),
   ]);
 
   const statusMessage = status && statusMessages.get(status);
+  const assignableFarmers = farmers.filter((farmer) => farmer.poktan.userId !== null);
   const selectedField = fields.find((field) =>
     lahan ? String(field.id) === lahan : !!pompa && field.pumps.some((pump) => String(pump.id) === pompa),
   );
@@ -84,9 +85,11 @@ export default async function FieldsPage({
       {kelola === "tambah" && (
         <section id="tambah-lahan" className="farm-panel mt-6 scroll-mt-24 p-5 sm:p-6" aria-labelledby="field-create-title">
           <h2 id="field-create-title" className="text-xl font-bold">Tambah lahan</h2>
-          {farmers.length ? <FieldForm farmers={farmers} showGroup={user.role === "SUPERADMIN"} /> : (
-            <p className="farm-text-muted mt-3">Tambahkan anggota petani untuk memilih pemilik lahan. <Link href="/dashboard/petani" className="farm-text-accent underline">Tambah petani</Link></p>
-          )}
+          <Link href="/dashboard/petani?dari=lahan#form-petani" className="farm-text-accent mt-3 inline-block underline">
+            Tambah petani pemilik lahan
+          </Link>
+          {assignableFarmers.length > 0 && <FieldForm key={pemilik} farmers={assignableFarmers}
+            defaultFarmerId={assignableFarmers.find((farmer) => farmer.id === pemilik)?.id} showGroup={user.role === "SUPERADMIN"} />}
         </section>
       )}
 
@@ -115,7 +118,7 @@ export default async function FieldsPage({
                       <th scope="row" className="px-4 py-4 align-top font-semibold wrap-anywhere md:min-w-36">
                         {field.name}
                         <span className="farm-text-muted mt-1 block font-normal">{field.address}</span>
-                        <span className="farm-text-muted mt-1 block font-normal">Pemilik {field.farmer ? field.farmer.name || field.farmer.username : "belum ditetapkan"}</span>
+                        <span className="farm-text-muted mt-1 block font-normal">Pemilik {field.farmer?.namaPetani ?? "belum ditetapkan"}</span>
                         <span className="farm-text-muted mt-2 block font-normal md:hidden">
                           {area} · {field.commodity}
                           <span className="mt-1 block">{field.pumps.length} pompa · {sensorCount} sensor</span>
@@ -171,7 +174,8 @@ export default async function FieldsPage({
               <p className="farm-text-muted mt-4 text-sm">
                 {paddyTypes[selectedField.paddyType].name} · {paddyTypes[selectedField.paddyType].guidance}
               </p>
-              <FieldForm farmers={farmers} showGroup={user.role === "SUPERADMIN"} key={JSON.stringify([
+              <FieldForm farmers={farmers.filter((farmer) => farmer.poktan.userId !== null || farmer.id === selectedField.farmerId)}
+                showGroup={user.role === "SUPERADMIN"} key={JSON.stringify([
                 selectedField.name, selectedField.area.toString(), selectedField.address,
                 selectedField.commodity, selectedField.soilType, selectedField.paddyType, selectedField.farmerId,
               ])} field={{

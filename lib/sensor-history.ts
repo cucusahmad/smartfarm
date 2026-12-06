@@ -29,7 +29,7 @@ export function historyRange(params: URLSearchParams, now = new Date()) {
 
 export type HistoryRange = NonNullable<ReturnType<typeof historyRange>>;
 
-type HistoryScope = number | { ownerId?: number; farmerId?: number };
+type HistoryScope = number | { ownerId?: number; farmerId?: string };
 
 function historyFieldScope(scope: HistoryScope) {
   return typeof scope === "number" ? { ownerId: scope } : scope;
@@ -64,7 +64,7 @@ export async function sensorHistorySummary(scope: HistoryScope, sensorId: number
     CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(logs.data -> ${key}::text) = 'number'
       THEN (logs.data ->> ${key}::text)::float8 END AS value) sample
     WHERE logs.sensor_id = ${sensorId} AND (${ownerId ?? null}::integer IS NULL OR field."ownerId" = ${ownerId ?? null})
-      AND (${farmerId ?? null}::integer IS NULL OR field."farmerId" = ${farmerId ?? null})
+      AND (${farmerId ?? null}::uuid IS NULL OR field."farmerId" = ${farmerId ?? null}::uuid)
       AND logs.recorded_at >= ${start} AND logs.recorded_at < ${end}
     GROUP BY 1 ORDER BY 1
   `;

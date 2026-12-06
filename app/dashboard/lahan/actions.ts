@@ -10,8 +10,8 @@ import { farmerScope, fieldScope, requireManager, requireUser } from "@/lib/sess
 import { isPaddyType } from "./paddy-types";
 import { pumpMeasurements, pumpPowerSources, pumpPowerUnits } from "./pump-fields";
 import { isSensorType } from "./sensor-types";
-import { numericId } from "@/lib/sensor-history";
 import { loggingSettings } from "@/lib/sensor-logging-policy";
+import { isUuid } from "@/lib/uuid";
 
 function readText(form: FormData, key: string) {
   const value = form.get(key);
@@ -34,23 +34,30 @@ export async function saveField(id: number | null, _previous: string, form: Form
     return "Periksa kembali isian. Luas harus lebih dari 0 m² dan maksimal dua angka desimal.";
   }
 
-  const farmerId = numericId(read("farmerId"));
-  if (!farmerId && (id === null || read("farmerId"))) return "Pilih pemilik lahan.";
-  const farmer = farmerId && await db.user.findFirst({
-    where: { id: farmerId, ...farmerScope(user) },
-    select: { poktanId: true },
-  });
-  const assignment = farmerId && farmer && farmer.poktanId ? { farmerId, ownerId: farmer.poktanId } : undefined;
-  if (farmerId && !assignment) return "Petani tidak ditemukan dalam kelompok yang dapat dikelola.";
-
+  const farmerId = read("farmerId");
+  if (farmerId ? !isUuid(farmerId) : id === null) return "Pilih pemilik lahan.";
   const data = { name, area, address, commodity, soilType, paddyType };
-  if (id === null) {
-    if (!assignment) return "Pilih pemilik lahan.";
-    await db.farmField.create({ data: { ...data, ...assignment } });
-  } else {
-    const result = await db.farmField.updateMany({ where: { id, ...fieldScope(user) }, data: { ...data, ...assignment } });
-    if (!result.count) return "Lahan tidak ditemukan.";
-  }
+  const error = await saveWithRetry(async (tx) => {
+    const farmer = farmerId ? await tx.petani.findFirst({
+      where: { id: farmerId, ...farmerScope(user) },
+      select: { poktan: { select: { userId: true } } },
+    }) : null;
+    if (farmerId && !farmer) return "Petani tidak ditemukan dalam kelompok yang dapat dikelola.";
+    const ownerId = farmer?.poktan.userId;
+    const assignment = ownerId ? { farmerId, ownerId } : undefined;
+    if (id === null) {
+      if (!assignment) return "Pilih petani yang sudah memiliki Poktan.";
+      await tx.farmField.create({ data: { ...data, ...assignment } });
+    } else {
+      const result = await tx.farmField.updateMany({
+        where: { id, ...fieldScope(user), ...(farmerId && !assignment ? { farmerId } : {}) },
+        data: { ...data, ...assignment },
+      });
+      if (!result.count) return "Lahan tidak ditemukan atau Poktan pemilik belum ditetapkan.";
+    }
+    return "";
+  });
+  if (error) return error;
   revalidatePath("/dashboard/lahan");
   revalidatePath("/dashboard");
   redirect("/dashboard/lahan?status=saved");
@@ -66,13 +73,13 @@ export async function deleteField(id: number) {
   redirect("/dashboard/lahan?status=deleted");
 }
 
-async function saveDevice(write: (tx: Prisma.TransactionClient) => Promise<string>, timeout?: number) {
+async function saveWithRetry(write: (tx: Prisma.TransactionClient) => Promise<string>, timeout?: number) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await db.$transaction(write, { isolationLevel: "Serializable", timeout });
     } catch (error) {
       if (!error || typeof error !== "object" || !("code" in error) || error.code !== "P2034") throw error;
-      if (attempt === 2) return "Perangkat sedang diperbarui. Silakan coba lagi.";
+      if (attempt === 2) return "Data sedang diperbarui. Silakan coba lagi.";
     }
   }
 }
@@ -112,7 +119,7 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
     automatic: mode === "automatic",
     active: status === "on",
   };
-  const error = await saveDevice(async (tx) => {
+  const error = await saveWithRetry(async (tx) => {
     const field = await tx.farmField.findUnique({ where: { id: fieldId, ...fieldScope(user) }, select: { ownerId: true } });
     if (!field) return "Lahan tidak ditemukan.";
 
@@ -163,7 +170,7 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
   const logging = loggingSettings(form);
   if (!logging) return "Periksa Firebase path, interval logging, dan retensi.";
 
-  const error = await saveDevice(async (tx) => {
+  const error = await saveWithRetry(async (tx) => {
     const pump = await tx.fieldPump.findUnique({
       where: { id: pumpId, field: fieldScope(user) }, select: { id: true },
     });
@@ -218,7 +225,6 @@ export async function updateFieldPump(id: number, change: { automatic?: boolean;
   const modeChange = typeof automatic === "boolean" && active === undefined;
   const statusChange = typeof active === "boolean" && automatic === undefined;
   if (!modeChange && !statusChange) return null;
-
   const [pump] = await db.fieldPump.updateManyAndReturn({
     where: { id, field: fieldScope(user), ...(statusChange ? { automatic: false } : {}) },
     data: modeChange ? { automatic, active: false } : { active },

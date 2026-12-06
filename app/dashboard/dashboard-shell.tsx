@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { ChevronDown, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Sun, X } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
+import type { UserRole } from "@/app/generated/prisma/enums";
 import { DashboardNav } from "./dashboard-nav";
 
 function toggleTheme() {
@@ -20,7 +21,7 @@ function toggleTheme() {
   }
 }
 
-export function DashboardShell({ username, children }: { username: string; children: ReactNode }) {
+export function DashboardShell({ username, role, children }: { username: string; role: UserRole; children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const sidebarLabel = collapsed ? "Perluas sidebar" : "Ciutkan sidebar";
@@ -60,7 +61,7 @@ export function DashboardShell({ username, children }: { username: string; child
       </header>
       <div className={collapsed ? "lg:grid lg:grid-cols-[72px_minmax(0,1fr)]" : "lg:grid lg:grid-cols-[230px_minmax(0,1fr)]"}>
         <aside id="dashboard-sidebar" className={`farm-sidebar farm-divider border-b p-3 lg:sticky lg:top-16 lg:block lg:h-[calc(100dvh-4rem)] lg:self-start lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-5 ${mobileOpen ? "block" : "hidden"}`}>
-          <DashboardNav collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
+          <DashboardNav role={role} collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
         </aside>
         <main className="mx-auto w-full min-w-0 max-w-[1500px] px-5 py-8 sm:px-8 lg:px-10 lg:py-10">
           {children}

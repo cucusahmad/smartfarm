@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { numericId } from "@/lib/sensor-history";
 import { validateLoggingSettings } from "@/lib/sensor-logging-policy";
-import { currentUser } from "@/lib/session";
+import { fieldScope, currentUser } from "@/lib/session";
 
 const select = {
   id: true,
@@ -16,9 +16,10 @@ const select = {
 async function settingsScope(request: Request) {
   const user = await currentUser();
   if (!user) return Response.json({ error: "Sesi diperlukan." }, { status: 401 });
+  if (user.role === "PETANI") return Response.json({ error: "Akses ditolak." }, { status: 403 });
   const id = numericId(new URL(request.url).searchParams.get("sensor"));
   if (!id) return Response.json({ error: "ID sensor tidak valid." }, { status: 400 });
-  return { id, pump: { field: { ownerId: user.id } } };
+  return { id, pump: { field: fieldScope(user) } };
 }
 
 function settingsResponse(settings: unknown) {

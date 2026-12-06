@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { db } from "@/lib/db";
@@ -17,7 +18,30 @@ export async function currentUser() {
   await connection();
   const session = await db.session.findUnique({
     where: { tokenHash: hashToken(token), expiresAt: { gt: new Date() } },
-    select: { user: { select: { id: true, username: true } } },
+    select: { user: { select: { id: true, username: true, role: true } } },
   });
   return session?.user ?? null;
+}
+
+export type SessionUser = NonNullable<Awaited<ReturnType<typeof currentUser>>>;
+
+export async function requireUser() {
+  const user = await currentUser();
+  if (!user) redirect("/login");
+  return user;
+}
+
+export async function requireManager() {
+  const user = await requireUser();
+  if (user.role === "PETANI") redirect("/dashboard");
+  return user;
+}
+
+export function fieldScope(user: SessionUser) {
+  if (user.role === "SUPERADMIN") return {};
+  return user.role === "PETANI" ? { farmerId: user.id } : { ownerId: user.id };
+}
+
+export function farmerScope(user: SessionUser) {
+  return { role: "PETANI" as const, ...(user.role === "POKTAN" ? { poktanId: user.id } : {}) };
 }

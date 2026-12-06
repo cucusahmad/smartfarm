@@ -4,12 +4,16 @@ import { currentUser } from "@/lib/session";
 import { getPump } from "@/lib/pump";
 
 export async function GET() {
-  if (!await currentUser()) return Response.json({ error: "Silakan masuk." }, { status: 401 });
+  const user = await currentUser();
+  if (!user) return Response.json({ error: "Silakan masuk." }, { status: 401 });
+  if (user.role !== "SUPERADMIN") return Response.json({ error: "Akses ditolak." }, { status: 403 });
   return Response.json(await getPump());
 }
 
 export async function PATCH(request: Request) {
-  if (!await currentUser()) return Response.json({ error: "Silakan masuk." }, { status: 401 });
+  const user = await currentUser();
+  if (!user) return Response.json({ error: "Silakan masuk." }, { status: 401 });
+  if (user.role !== "SUPERADMIN") return Response.json({ error: "Akses ditolak." }, { status: 403 });
 
   const data = await request.json().catch(() => null);
   if (typeof data?.automatic === "boolean" && data.active === undefined) {

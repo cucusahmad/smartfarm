@@ -65,7 +65,7 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     close = () => db.$disconnect();
     const { SensorLoggingService, parsePathGrants } = await import("../services/sensor-logging.service.ts");
     const { runLogRetention } = await import("../lib/log-retention-service.ts");
-    const { sensorHistorySummary, historyRange, ownedSensor } = await import("../lib/sensor-history.ts");
+    const { sensorHistorySummary, historyRange, historyWhere, ownedSensor } = await import("../lib/sensor-history.ts");
 
     const old = await db.pumpSensor.findUniqueOrThrow({ where: { id: 1 } });
     assert.equal(old.name, "Lama");
@@ -318,6 +318,26 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.equal(summary.points.length, 1);
     assert.equal(await ownedSensor(2, fast.id), null);
     assert.equal((await sensorHistorySummary(2, fast.id, range, "level_persen")).total, 0);
+
+    assert.equal((await db.user.findUniqueOrThrow({ where: { username: "admin" } })).role, "SUPERADMIN");
+    const { hashPassword, verifyPassword } = await import("../lib/password.ts");
+    const passwordHash = await hashPassword("12345678");
+    assert.equal(await verifyPassword("12345678", passwordHash), true);
+    assert.equal(await verifyPassword("12345679", passwordHash), false);
+    const group = await db.user.create({ data: { username: "test-poktan", passwordHash } });
+    assert.equal(group.role, "POKTAN");
+    const farmer = await db.user.create({
+      data: { username: "081234567890", passwordHash, role: "PETANI", poktanId: group.id },
+    });
+    await db.farmField.update({ where: { id: 1 }, data: { ownerId: group.id, farmerId: farmer.id } });
+
+    assert.equal((await ownedSensor({ farmerId: farmer.id }, fast.id))?.id, fast.id);
+    assert.equal(await ownedSensor({ farmerId: farmer.id + 1 }, fast.id), null);
+    assert.equal(await ownedSensor({ ownerId: group.id + 1 }, fast.id), null);
+    assert.equal((await sensorHistorySummary({}, fast.id, range, "level_persen")).total, 2);
+    assert.equal((await sensorHistorySummary({ farmerId: farmer.id }, fast.id, range, "level_persen")).total, 2);
+    assert.equal((await sensorHistorySummary({ farmerId: farmer.id + 1 }, fast.id, range, "level_persen")).total, 0);
+    assert.equal(await db.sensorLog.count({ where: historyWhere({ farmerId: farmer.id + 1 }, fast.id, range) }), 0);
 
     const now = new Date();
     await db.sensorLog.createMany({ data: [fast, slow, unlimited].map((sensor) => ({

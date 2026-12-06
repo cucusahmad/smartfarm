@@ -8,12 +8,27 @@ datasource db {
   provider = "postgresql"
 }
 
+enum UserRole {
+  SUPERADMIN
+  POKTAN
+  PETANI
+}
+
 model User {
   id           Int       @id @default(autoincrement())
   username     String    @unique
   passwordHash String
   sessions     Session[]
-  fields       FarmField[]
+  role         UserRole @default(POKTAN)
+  name         String?
+  phone        String?
+  poktanId     Int?
+  poktan       User? @relation("PoktanMembers", fields: [poktanId], references: [id], onDelete: Restrict)
+  members      User[] @relation("PoktanMembers")
+  fields       FarmField[] @relation("ManagedFields")
+  ownedFields  FarmField[] @relation("FarmerFields")
+
+  @@index([poktanId])
 }
 
 enum PaddyType {
@@ -26,7 +41,9 @@ enum PaddyType {
 model FarmField {
   id         Int       @id @default(autoincrement())
   ownerId    Int
-  owner      User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner      User      @relation("ManagedFields", fields: [ownerId], references: [id], onDelete: Cascade)
+  farmerId   Int?
+  farmer     User?     @relation("FarmerFields", fields: [farmerId], references: [id], onDelete: SetNull)
   name       String
   area       Decimal   @db.Decimal(14, 2)
   address    String
@@ -37,6 +54,7 @@ model FarmField {
   actuatorHistory ActuatorHistory[]
 
   @@index([ownerId])
+  @@index([farmerId])
 }
 
 enum PumpRelayStatus {

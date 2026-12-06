@@ -29,18 +29,25 @@ export function historyRange(params: URLSearchParams, now = new Date()) {
 
 export type HistoryRange = NonNullable<ReturnType<typeof historyRange>>;
 
-export function historyWhere(ownerId: number, sensorId: number, { start, end }: HistoryRange): Prisma.SensorLogWhereInput {
-  return { sensorId, recordedAt: { gte: start, lt: end }, sensor: { pump: { field: { ownerId } } } };
+type HistoryScope = number | { ownerId?: number; farmerId?: number };
+
+function historyFieldScope(scope: HistoryScope) {
+  return typeof scope === "number" ? { ownerId: scope } : scope;
 }
 
-export function ownedSensor(ownerId: number, id: number) {
+export function historyWhere(scope: HistoryScope, sensorId: number, { start, end }: HistoryRange): Prisma.SensorLogWhereInput {
+  return { sensorId, recordedAt: { gte: start, lt: end }, sensor: { pump: { field: historyFieldScope(scope) } } };
+}
+
+export function ownedSensor(scope: HistoryScope, id: number) {
   return db.pumpSensor.findFirst({
-    where: { id, pump: { field: { ownerId } } },
+    where: { id, pump: { field: historyFieldScope(scope) } },
     select: { id: true, name: true, type: true },
   });
 }
 
-export async function sensorHistorySummary(ownerId: number, sensorId: number, range: HistoryRange, key: string) {
+export async function sensorHistorySummary(scope: HistoryScope, sensorId: number, range: HistoryRange, key: string) {
+  const { ownerId, farmerId } = historyFieldScope(scope);
   const { start, end } = range;
   const bucket = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / 1000 / 240));
   const rows = await db.$queryRaw<{
@@ -56,7 +63,8 @@ export async function sensorHistorySummary(ownerId: number, sensorId: number, ra
     JOIN "FarmField" field ON field.id = pump."fieldId"
     CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(logs.data -> ${key}::text) = 'number'
       THEN (logs.data ->> ${key}::text)::float8 END AS value) sample
-    WHERE logs.sensor_id = ${sensorId} AND field."ownerId" = ${ownerId}
+    WHERE logs.sensor_id = ${sensorId} AND (${ownerId ?? null}::integer IS NULL OR field."ownerId" = ${ownerId ?? null})
+      AND (${farmerId ?? null}::integer IS NULL OR field."farmerId" = ${farmerId ?? null})
       AND logs.recorded_at >= ${start} AND logs.recorded_at < ${end}
     GROUP BY 1 ORDER BY 1
   `;

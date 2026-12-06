@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Activity, AlertTriangle, Radio, Waves } from "lucide-react";
@@ -16,8 +16,8 @@ const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
   dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Jakarta",
 });
 
-export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard = false }: {
-  fieldId: number; fieldName: string; pumps: Pump[]; dashboard?: boolean;
+export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard = false, canControl = true }: {
+  fieldId: number; fieldName: string; pumps: Pump[]; dashboard?: boolean; canControl?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -159,7 +159,11 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
           <h3 className="font-bold">Kontrol pompa</h3>
           {!!pumps.length && <p className="farm-text-muted text-sm">Perubahan disimpan sebagai pengaturan pompa di database.</p>}
           {pumps.length ? pumps.map((pump) => (
-            <PumpControls key={pump.id} pump={pump} reading={pumpReadings.get(pump.name)} onSaved={onPumpSaved} />
+            canControl ? (
+              <PumpControls key={pump.id} pump={pump} reading={pumpReadings.get(pump.name)} onSaved={onPumpSaved} />
+            ) : (
+              <p key={pump.id} className="farm-text-muted text-sm wrap-anywhere">{pump.name} ? {pumpReadings.get(pump.name)?.status_pompa ?? "Status belum tersedia"}</p>
+            )
           )) : <p className="farm-text-muted text-sm">Belum ada pompa di lahan ini.</p>}
         </section>
       </div>
@@ -246,7 +250,7 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
             <div className="mx-auto w-full max-w-[100rem] space-y-5 px-4 py-5 sm:px-8 sm:py-7">
               {fullscreenError && <p role="status" className="text-sm text-slate-700">Mode layar penuh tidak tersedia di browser ini.</p>}
               <LiveReadings pumps={pumps} readings={readings} history={history} pumpReadings={pumpReadings}
-                sensorNodes={sensorNodes} pumpNodes={pumpNodes} connection={connection} now={now} onPumpSaved={onPumpSaved} />
+                sensorNodes={sensorNodes} pumpNodes={pumpNodes} connection={connection} now={now} onPumpSaved={onPumpSaved} canControl={canControl} />
             </div>
           </div>
         )}
@@ -319,7 +323,7 @@ function latestUpdate(readings: WaterReading[], pumpReadings: PumpReading[]) {
   return last || undefined;
 }
 
-function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pumpNodes, connection, now, onPumpSaved }: {
+function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pumpNodes, connection, now, onPumpSaved, canControl }: {
   pumps: Pump[];
   readings: Map<string, WaterReading>;
   history: Map<string, Reading[]>;
@@ -328,6 +332,7 @@ function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pum
   pumpNodes: Map<string, NodeTelemetry>;
   connection: Connection;
   now: number;
+  canControl: boolean;
   onPumpSaved: (pump: Pick<Pump, "id" | "active" | "automatic">) => void;
 }) {
   if (connection === "loading") {
@@ -378,7 +383,7 @@ function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pum
         {pumpItems.length ? pumpItems.map(({ pump, reading, workerOnline, node, nodeOnline }) => (
           <PumpMonitorCard key={pump.id} pump={pump} reading={reading} workerOnline={workerOnline}
             node={node} nodeOnline={nodeOnline}>
-            <PumpControls pump={pump} onSaved={onPumpSaved} compact />
+            {canControl && <PumpControls pump={pump} onSaved={onPumpSaved} compact />}
           </PumpMonitorCard>
         )) : <EmptyState>Belum ada pompa di lahan ini.</EmptyState>}
       </section>

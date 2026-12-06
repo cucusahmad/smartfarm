@@ -1,0 +1,16 @@
+.water::before {
+  position: absolute;
+  inset: -5px -24px auto 0;
+  height: 10px;
+  background: radial-gradient(ellipse at center, #0ea5e9 70%, transparent 74%) left top / 24px 10px repeat-x;
+  content: "";
+  animation: wave 3s linear infinite;
+}
+
+@keyframes wave {
+  to { transform: translateX(-24px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .water::before { animation: none; }
+}

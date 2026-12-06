@@ -9,5 +9,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   const user = await currentUser();
   if (!user) redirect("/login");
 
-  return <DashboardShell username={user.username}>{children}</DashboardShell>;
+  if (user.role === "PETANI") return children;
+
+  return <DashboardShell username={user.username} role={user.role}>{children}</DashboardShell>;
 }

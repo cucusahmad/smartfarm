@@ -1,7 +1,7 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { currentUser } from "@/lib/session";
+import { fieldScope, currentUser } from "@/lib/session";
 import { Dashboard } from "./dashboard";
 import { LiveMonitor } from "./monitoring/live-monitor";
 
@@ -11,8 +11,10 @@ export default async function DashboardPage() {
   const user = await currentUser();
   if (!user) redirect("/login");
 
+  if (user.role === "PETANI") redirect("/dashboard/pantau");
+
   const fields = await db.farmField.findMany({
-    where: { ownerId: user.id },
+    where: fieldScope(user),
     orderBy: { id: "desc" },
     select: {
       id: true,

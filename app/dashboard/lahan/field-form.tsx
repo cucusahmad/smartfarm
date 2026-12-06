@@ -8,6 +8,7 @@ import { isPaddyType, paddyTypes, type PaddyType } from "./paddy-types";
 
 type Field = {
   id: number;
+  farmerId: number | null;
   name: string;
   area: string;
   address: string;
@@ -16,12 +17,25 @@ type Field = {
   paddyType: PaddyType;
 };
 
-export function FieldForm({ field }: { field?: Field }) {
+type Farmer = { id: number; name: string | null; username: string; poktan: { name: string | null; username: string } | null };
+
+export function FieldForm({ field, farmers, showGroup }: { field?: Field; farmers: Farmer[]; showGroup: boolean }) {
   const [error, action, pending] = useActionState(saveField.bind(null, field?.id ?? null), "");
   const [paddyType, setPaddyType] = useState<PaddyType | "">(field?.paddyType ?? "");
   return (
     <form action={action} className="mt-4">
-      <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
+      <fieldset disabled={pending} className="grid min-w-0 gap-4 sm:grid-cols-2">
+        <label className="grid min-w-0 gap-2 text-sm font-semibold sm:col-span-2">
+          Pemilik lahan
+          <select className="farm-input min-h-11 w-full rounded-md border px-3" name="farmerId" defaultValue={field?.farmerId ?? ""} required={!field || field.farmerId !== null}>
+            <option value="" disabled={!field || field.farmerId !== null}>{field ? "Pemilik belum ditetapkan" : "Pilih petani"}</option>
+            {farmers.map((farmer) => (
+              <option key={farmer.id} value={farmer.id}>
+                {farmer.name || farmer.username}{showGroup && farmer.poktan ? " ? " + (farmer.poktan.name || farmer.poktan.username) : ""}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="grid gap-2 text-sm font-semibold">
           Nama lahan
           <Input className="farm-input" name="name" defaultValue={field?.name} maxLength={100} required />

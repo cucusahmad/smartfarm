@@ -3,7 +3,7 @@ import { getDatabase, type DataSnapshot } from "firebase-admin/database";
 import { db } from "@/lib/db";
 import { firebaseConfig } from "@/lib/firebase-config";
 import { firebaseDeviceKey, readNodeTelemetry, readPump, readWater, type NodeTelemetry, type PumpReading, type WaterReading } from "@/lib/monitoring";
-import { currentUser } from "@/lib/session";
+import { fieldScope, currentUser } from "@/lib/session";
 
 const databaseURL = process.env.FIREBASE_DATABASE_URL || firebaseConfig.databaseURL;
 const firebaseUrl = `${databaseURL}/monitoring_air.json`;
@@ -33,7 +33,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ fiel
   }
 
   const field = await db.farmField.findFirst({
-    where: { id, ownerId: user.id },
+    where: { id, ...fieldScope(user) },
     select: {
       pumps: {
         orderBy: { id: "asc" },

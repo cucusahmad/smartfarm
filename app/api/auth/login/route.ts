@@ -1,10 +1,8 @@
-import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
+import { randomBytes } from "node:crypto";
+import { verifyPassword } from "@/lib/password";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { hashToken, sessionCookie, sessionSeconds } from "@/lib/session";
-
-const deriveKey = promisify(scrypt);
 
 export async function POST(request: Request) {
   const form = await request.formData().catch(() => null);
@@ -17,25 +15,20 @@ export async function POST(request: Request) {
 
   try {
     const user = await db.user.findUnique({ where: { username: username.trim() } });
-    if (user) {
-      const [salt, hash] = user.passwordHash.split(":");
-      const expected = Buffer.from(hash, "hex");
-      const supplied = await deriveKey(password, salt, expected.length) as Buffer;
-      if (timingSafeEqual(supplied, expected)) {
-        const token = randomBytes(32).toString("base64url");
-        await db.session.create({
-          data: { tokenHash: hashToken(token), userId: user.id, expiresAt: new Date(Date.now() + sessionSeconds * 1000) },
-        });
-        const response = new NextResponse(null, { status: 303, headers: { Location: "/dashboard" } });
-        response.cookies.set(sessionCookie, token, {
-          httpOnly: true,
-          sameSite: "lax",
-          secure: new URL(request.url).protocol === "https:",
-          path: "/",
-          maxAge: sessionSeconds,
-        });
-        return response;
-      }
+    if (user && await verifyPassword(password, user.passwordHash)) {
+      const token = randomBytes(32).toString("base64url");
+      await db.session.create({
+        data: { tokenHash: hashToken(token), userId: user.id, expiresAt: new Date(Date.now() + sessionSeconds * 1000) },
+      });
+      const response = new NextResponse(null, { status: 303, headers: { Location: "/dashboard" } });
+      response.cookies.set(sessionCookie, token, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: new URL(request.url).protocol === "https:",
+        path: "/",
+        maxAge: sessionSeconds,
+      });
+      return response;
     }
   } catch (error) {
     console.error("Smart Farm login failed", error);

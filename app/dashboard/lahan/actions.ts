@@ -5,10 +5,12 @@ import { redirect } from "next/navigation";
 import type { Prisma } from "@/app/generated/prisma/client";
 import { db } from "@/lib/db";
 import { firebaseDeviceKey } from "@/lib/monitoring";
-import { currentUser } from "@/lib/session";
+import { initializePumpTelemetry } from "@/lib/pump-telemetry";
+import { farmerScope, fieldScope, requireManager, requireUser } from "@/lib/session";
 import { isPaddyType } from "./paddy-types";
 import { pumpMeasurements, pumpPowerSources, pumpPowerUnits } from "./pump-fields";
 import { isSensorType } from "./sensor-types";
+import { numericId } from "@/lib/sensor-history";
 import { loggingSettings } from "@/lib/sensor-logging-policy";
 
 function readText(form: FormData, key: string) {
@@ -17,8 +19,7 @@ function readText(form: FormData, key: string) {
 }
 
 export async function saveField(id: number | null, _previous: string, form: FormData) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireManager();
 
   const read = (key: string) => readText(form, key);
   const name = read("name");
@@ -33,11 +34,21 @@ export async function saveField(id: number | null, _previous: string, form: Form
     return "Periksa kembali isian. Luas harus lebih dari 0 m² dan maksimal dua angka desimal.";
   }
 
+  const farmerId = numericId(read("farmerId"));
+  if (!farmerId && (id === null || read("farmerId"))) return "Pilih pemilik lahan.";
+  const farmer = farmerId && await db.user.findFirst({
+    where: { id: farmerId, ...farmerScope(user) },
+    select: { poktanId: true },
+  });
+  const assignment = farmerId && farmer && farmer.poktanId ? { farmerId, ownerId: farmer.poktanId } : undefined;
+  if (farmerId && !assignment) return "Petani tidak ditemukan dalam kelompok yang dapat dikelola.";
+
   const data = { name, area, address, commodity, soilType, paddyType };
   if (id === null) {
-    await db.farmField.create({ data: { ...data, ownerId: user.id } });
+    if (!assignment) return "Pilih pemilik lahan.";
+    await db.farmField.create({ data: { ...data, ...assignment } });
   } else {
-    const result = await db.farmField.updateMany({ where: { id, ownerId: user.id }, data });
+    const result = await db.farmField.updateMany({ where: { id, ...fieldScope(user) }, data: { ...data, ...assignment } });
     if (!result.count) return "Lahan tidak ditemukan.";
   }
   revalidatePath("/dashboard/lahan");
@@ -46,20 +57,19 @@ export async function saveField(id: number | null, _previous: string, form: Form
 }
 
 export async function deleteField(id: number) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireManager();
 
-  const result = await db.farmField.deleteMany({ where: { id, ownerId: user.id } });
+  const result = await db.farmField.deleteMany({ where: { id, ...fieldScope(user) } });
   if (!result.count) return "Lahan tidak ditemukan.";
   revalidatePath("/dashboard/lahan");
   revalidatePath("/dashboard");
   redirect("/dashboard/lahan?status=deleted");
 }
 
-async function saveDevice(write: (tx: Prisma.TransactionClient) => Promise<string>) {
+async function saveDevice(write: (tx: Prisma.TransactionClient) => Promise<string>, timeout?: number) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await db.$transaction(write, { isolationLevel: "Serializable" });
+      return await db.$transaction(write, { isolationLevel: "Serializable", timeout });
     } catch (error) {
       if (!error || typeof error !== "object" || !("code" in error) || error.code !== "P2034") throw error;
       if (attempt === 2) return "Perangkat sedang diperbarui. Silakan coba lagi.";
@@ -74,8 +84,7 @@ function finishDeviceChange(query: string): never {
 }
 
 export async function saveFieldPump(fieldId: number, id: number | null, _previous: string, form: FormData) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireManager();
 
   const name = readText(form, "name");
   const pumpType = readText(form, "pumpType");
@@ -104,7 +113,7 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
     active: status === "on",
   };
   const error = await saveDevice(async (tx) => {
-    const field = await tx.farmField.findUnique({ where: { id: fieldId, ownerId: user.id }, select: { id: true } });
+    const field = await tx.farmField.findUnique({ where: { id: fieldId, ...fieldScope(user) }, select: { ownerId: true } });
     if (!field) return "Lahan tidak ditemukan.";
 
     const conflictingPump = await tx.fieldPump.findFirst({
@@ -114,7 +123,7 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
     if (conflictingPump) return "Nama pompa tidak tersedia. Gunakan key Firebase yang unik.";
 
     const ownedPumps = await tx.fieldPump.findMany({
-      where: { field: { ownerId: user.id }, id: id === null ? undefined : { not: id } },
+      where: { field: { ownerId: field.ownerId }, id: id === null ? undefined : { not: id } },
       select: { name: true },
     });
     if (ownedPumps.some((pump) => pump.name.trim().toLowerCase() === name.toLowerCase())) {
@@ -122,24 +131,29 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
     }
 
     if (id === null) {
+      try {
+        await initializePumpTelemetry(name);
+      } catch (error) {
+        console.error("Gagal menyiapkan data pompa di Firebase", error);
+        return "Data pompa gagal disiapkan di Firebase. Silakan coba lagi.";
+      }
       await tx.fieldPump.create({ data: { ...data, fieldId } });
     } else {
-      const result = await tx.fieldPump.updateMany({ where: { id, fieldId, field: { ownerId: user.id } }, data });
+      const result = await tx.fieldPump.updateMany({ where: { id, fieldId, field: fieldScope(user) }, data });
       if (!result.count) return "Pompa tidak ditemukan.";
     }
     return "";
-  });
+  }, id === null ? 15_000 : undefined);
   if (error) return error;
   finishDeviceChange(`status=pump-saved&lahan=${fieldId}&kelola=pompa#kelola-lahan`);
 }
 
 export async function savePumpSensor(pumpId: number, id: number | null, _previous: string, form: FormData) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireManager();
 
   const name = readText(form, "name");
   const type = readText(form, "type");
-  if (!name || name.length > 100 || !isSensorType(type)) {
+  if (!name || name.length > 100 || (id === null && !firebaseDeviceKey(name)) || !isSensorType(type)) {
     return "Isi nama sensor dan pilih jenis sensor yang tersedia.";
   }
   const reportingIntervalMs = Number(readText(form, "reportingIntervalMs"));
@@ -151,15 +165,15 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
 
   const error = await saveDevice(async (tx) => {
     const pump = await tx.fieldPump.findUnique({
-      where: { id: pumpId, field: { ownerId: user.id } }, select: { id: true },
+      where: { id: pumpId, field: fieldScope(user) }, select: { id: true },
     });
     if (!pump) return "Pompa tidak ditemukan.";
 
-    const ownedSensors = await tx.pumpSensor.findMany({
-      where: { pump: { field: { ownerId: user.id } }, id: id === null ? undefined : { not: id } },
-      select: { name: true },
+    const existing = await tx.pumpSensor.findFirst({
+      where: { name: { equals: name, mode: "insensitive" }, id: id === null ? undefined : { not: id } },
+      select: { id: true },
     });
-    if (ownedSensors.some((sensor) => sensor.name.trim().toLowerCase() === name.toLowerCase())) {
+    if (existing) {
       return "Nama sensor sudah dipakai. Gunakan nama lain.";
     }
 
@@ -167,7 +181,7 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
       await tx.pumpSensor.create({ data: { name, type, pumpId, reportingIntervalMs, ...logging } });
     } else {
       const result = await tx.pumpSensor.updateMany({
-        where: { id, pumpId, pump: { field: { ownerId: user.id } } },
+        where: { id, pumpId, pump: { field: fieldScope(user) } },
         data: { name, type, reportingIntervalMs, ...logging },
       });
       if (!result.count) return "Sensor tidak ditemukan.";
@@ -179,26 +193,23 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
 }
 
 export async function deleteFieldPump(fieldId: number, id: number) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireManager();
 
-  const result = await db.fieldPump.deleteMany({ where: { id, fieldId, field: { ownerId: user.id } } });
+  const result = await db.fieldPump.deleteMany({ where: { id, fieldId, field: fieldScope(user) } });
   if (!result.count) return "Pompa tidak ditemukan.";
   finishDeviceChange(`status=pump-deleted&lahan=${fieldId}&kelola=pompa#kelola-lahan`);
 }
 
 export async function deletePumpSensor(pumpId: number, id: number) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireManager();
 
-  const result = await db.pumpSensor.deleteMany({ where: { id, pumpId, pump: { field: { ownerId: user.id } } } });
+  const result = await db.pumpSensor.deleteMany({ where: { id, pumpId, pump: { field: fieldScope(user) } } });
   if (!result.count) return "Sensor tidak ditemukan.";
   finishDeviceChange(`status=sensor-deleted&pompa=${pumpId}#sensor-pompa-${pumpId}`);
 }
 
 export async function updateFieldPump(id: number, change: { automatic?: boolean; active?: boolean }) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireUser();
 
   const automatic = change?.automatic;
   const active = change?.active;
@@ -209,11 +220,11 @@ export async function updateFieldPump(id: number, change: { automatic?: boolean;
   if (!modeChange && !statusChange) return null;
 
   const [pump] = await db.fieldPump.updateManyAndReturn({
-    where: { id, field: { ownerId: user.id }, ...(statusChange ? { automatic: false } : {}) },
+    where: { id, field: fieldScope(user), ...(statusChange ? { automatic: false } : {}) },
     data: modeChange ? { automatic, active: false } : { active },
     select: { id: true, automatic: true, active: true },
   });
 
-  return pump ?? null;
+  return pump ? { ...pump, savedAt: Date.now() } : null;
 }
 

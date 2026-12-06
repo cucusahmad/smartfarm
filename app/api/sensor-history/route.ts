@@ -1,4 +1,4 @@
-import { currentUser } from "@/lib/session";
+import { currentUser, fieldScope } from "@/lib/session";
 import { db } from "@/lib/db";
 import { measurementKeys } from "@/lib/sensor-logging-policy";
 import { historyRange, historyWhere, measurementKey, numericId, ownedSensor, sensorHistorySummary } from "@/lib/sensor-history";
@@ -12,6 +12,9 @@ export async function GET(request: Request) {
   const user = await currentUser();
   if (!user) return Response.json({ error: "Sesi diperlukan." }, { status: 401 });
   const params = new URL(request.url).searchParams;
+  if (user.role === "PETANI" && params.get("format") === "csv") {
+    return Response.json({ error: "Akses ditolak." }, { status: 403 });
+  }
   const id = numericId(params.get("sensor"));
   const hours = Number(params.get("hours"));
   const now = new Date();
@@ -19,15 +22,15 @@ export async function GET(request: Request) {
     ? { start: new Date(now.getTime() - hours * 3_600_000), end: now }
     : historyRange(params, now);
   if (!id || !range) return Response.json({ error: "Sensor atau rentang waktu tidak valid." }, { status: 400 });
-  const sensor = await ownedSensor(user.id, id);
+  const sensor = await ownedSensor(fieldScope(user), id);
   if (!sensor) return Response.json({ error: "Sensor tidak ditemukan." }, { status: 404 });
   const headers = { "Cache-Control": "private, no-store" };
   if (params.get("format") !== "csv") {
     const key = measurementKey(sensor.type, params.get("key"));
-    return Response.json(await sensorHistorySummary(user.id, id, range, key), { headers });
+    return Response.json(await sensorHistorySummary(fieldScope(user), id, range, key), { headers });
   }
 
-  const where = historyWhere(user.id, id, range);
+  const where = historyWhere(fieldScope(user), id, range);
   let before = range.end;
   const encoder = new TextEncoder();
   const keys = measurementKeys[sensor.type];

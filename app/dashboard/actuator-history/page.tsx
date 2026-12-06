@@ -1,23 +1,21 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { db } from "@/lib/db";
 import { jakartaDateTime } from "@/lib/sensor-history";
-import { currentUser } from "@/lib/session";
+import { fieldScope, requireManager } from "@/lib/session";
 
 const pageSize = 50;
 
 export default async function ActuatorHistoryPage({ searchParams }: {
   searchParams: Promise<{ before?: string | string[] }>;
 }) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireManager();
 
   const { before } = await searchParams;
   const cursor = typeof before === "string" && /^[1-9]\d{0,18}$/.test(before) ? BigInt(before) : undefined;
   const entries = await db.actuatorHistory.findMany({
     where: {
-      field: { ownerId: user.id },
+      field: fieldScope(user),
       ...(cursor && cursor <= BigInt("9223372036854775807") ? { id: { lt: cursor } } : {}),
     },
     orderBy: { id: "desc" },

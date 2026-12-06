@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { currentUser } from "@/lib/session";
+import { fieldScope, requireManager } from "@/lib/session";
 import { historyRange, historyWhere, measurementKey, numericId, pageSize, sensorHistorySummary } from "@/lib/sensor-history";
 import { measurementKeys } from "@/lib/sensor-logging-policy";
 import { Button } from "@/components/ui/button";
@@ -16,14 +15,13 @@ const number = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 3 });
 export default async function SensorHistoryPage({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const user = await requireManager();
 
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(await searchParams)) if (typeof value === "string") params.set(key, value);
   const [fields, status] = await Promise.all([
     db.farmField.findMany({
-      where: { ownerId: user.id }, orderBy: { name: "asc" },
+      where: fieldScope(user), orderBy: { name: "asc" },
       select: { id: true, name: true, pumps: { select: {
         sensors: { select: { id: true, name: true, type: true }, orderBy: { name: "asc" } },
       } } },
@@ -44,9 +42,9 @@ export default async function SensorHistoryPage({ searchParams }: {
   const before = new Date(params.get("before") ?? "");
   const pagedRange = range && before > range.start && before < range.end ? { ...range, end: before } : range;
   const result = sensor && range && pagedRange ? await Promise.all([
-    sensorHistorySummary(user.id, sensor.id, range, key),
+    sensorHistorySummary(fieldScope(user), sensor.id, range, key),
     db.sensorLog.findMany({
-      where: historyWhere(user.id, sensor.id, pagedRange), orderBy: { recordedAt: "desc" }, take: pageSize + 1,
+      where: historyWhere(fieldScope(user), sensor.id, pagedRange), orderBy: { recordedAt: "desc" }, take: pageSize + 1,
     }),
   ]) : null;
 

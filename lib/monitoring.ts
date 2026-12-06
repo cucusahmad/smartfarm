@@ -1,5 +1,13 @@
 type PowerStatus = "ON" | "OFF";
 
+const sensorOfflineAfterMs = 30 * 60_000;
+
+export function isSensorOnline(updatedAt: number | undefined, now: number) {
+  if (!Number.isSafeInteger(updatedAt) || updatedAt === undefined || updatedAt < 1e9) return false;
+  const time = updatedAt < 1e12 ? updatedAt * 1000 : updatedAt;
+  return time - now <= 5000 && now - time < sensorOfflineAfterMs;
+}
+
 export type NodeTelemetry = {
   batteryPercent?: number;
   batteryVoltage?: number;
@@ -14,7 +22,6 @@ export type WaterReading = {
   jarak_cm: number;
   tinggi_air_cm: number;
   tinggi_tangki_cm?: number;
-  level_persen: number;
   status: "NORMAL" | "RENDAH" | "PENUH";
   status_pompa?: PowerStatus;
   batas_on?: number;
@@ -80,16 +87,25 @@ export function readPumpDemand(value: unknown) {
   return power(record(value)?.status_pompa);
 }
 
+export function readWaterThresholds(data: Record<string, unknown>) {
+  if (data.batas_unit !== "cm") return {};
+  const on = number(data.batas_on);
+  const off = number(data.batas_off);
+  return {
+    batas_on: on !== undefined && on >= 0 ? on : undefined,
+    batas_off: off !== undefined && off >= 0 ? off : undefined,
+  };
+}
+
 export function readWater(name: string, value: unknown): WaterReading | undefined {
   const data = record(value);
   if (!data || data.nama_sensor !== name || name === "esp32_01") return;
 
   const distance = number(data.jarak_cm);
   const height = number(data.tinggi_air_cm);
-  const level = number(data.level_persen);
   const uptime = number(data.uptime_ms);
   const status = data.status;
-  if (distance === undefined || height === undefined || level === undefined || level < 0 || level > 100 ||
+  if (distance === undefined || height === undefined ||
       uptime === undefined || uptime < 0 || (status !== "NORMAL" && status !== "RENDAH" && status !== "PENUH")) return;
 
   return {
@@ -97,11 +113,9 @@ export function readWater(name: string, value: unknown): WaterReading | undefine
     jarak_cm: distance,
     tinggi_air_cm: height,
     tinggi_tangki_cm: number(data.tinggi_tangki_cm),
-    level_persen: level,
     status,
     status_pompa: power(data.status_pompa),
-    batas_on: number(data.batas_on),
-    batas_off: number(data.batas_off),
+    ...readWaterThresholds(data),
     updated_at: number(data.updated_at),
     uptime_ms: uptime,
   };
@@ -125,10 +139,9 @@ export function readPump(name: string, value: unknown, sensorNames: ReadonlySet<
     jumlah_sensor: number(data.jumlah_sensor),
     sensor_on: number(data.sensor_on),
     sensor_off: number(data.sensor_off),
-    level_minimum: number(data.level_minimum),
-    level_maksimum: number(data.level_maksimum),
-    batas_on: number(data.batas_on),
-    batas_off: number(data.batas_off),
+    level_minimum: data.level_unit === "cm" ? number(data.level_minimum) : undefined,
+    level_maksimum: data.level_unit === "cm" ? number(data.level_maksimum) : undefined,
+    ...readWaterThresholds(data),
     kondisi: typeof data.kondisi === "string" ? data.kondisi : undefined,
     mode: typeof data.mode === "string" ? data.mode : undefined,
     updated_at: number(data.updated_at),

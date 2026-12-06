@@ -50,37 +50,42 @@ export function AccountList({ accounts, selectedId, actorId }: { accounts: Staff
         {results.length} dari {accounts.length} akun
       </p>
       {results.length ? (
-        <ul className="grid gap-2.5">
-          {results.map((account) => {
-            const name = account.username;
-            const isPoktan = account.role === "POKTAN";
-            const editing = selectedId === account.id;
-
-            return (
-              <li key={account.id} className={`${styles.row} ${editing ? styles.selected : ""}`}>
-                <span className={`${styles.icon} ${isPoktan ? styles.poktan : styles.admin}`} aria-hidden="true">
-                  {name.trim().slice(0, 1).toUpperCase()}
-                </span>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold wrap-anywhere">{name}</h3>
-                  <p className="farm-text-muted mt-1 text-xs">Dibuat {formatDate(account.createdAt)}</p>
-                  {account.deletedAt && <p className="farm-text-muted mt-1 text-xs">Dihapus {formatDate(account.deletedAt)}</p>}
-                  <span className={`${isPoktan ? styles.poktan : styles.admin} mt-2 inline-flex rounded-full px-2 py-0.5 text-xs font-semibold`}>
-                    {isPoktan ? "Poktan" : account.role === "PETANI" ? "Petani" : "Superadmin"}
-                  </span>
-                </div>
-                {!account.deletedAt && <div className="flex flex-wrap gap-2">
+        <div className="agri-table-scroll" tabIndex={0} role="region" aria-labelledby="account-list">
+          <table className="agri-table" aria-labelledby="account-list">
+            <thead>
+              <tr>
+                <th scope="col">Username</th>
+                <th scope="col">Peran</th>
+                <th scope="col">Status</th>
+                <th scope="col">Dibuat</th>
+                <th scope="col">Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {results.map((account) => {
+              const editing = selectedId === account.id;
+              return (
+                <tr key={account.id} data-selected={editing}>
+                  <th scope="row"><span className="agri-person"><span className="agri-avatar" aria-hidden="true">{account.username.slice(0, 1).toUpperCase()}</span>{account.username}</span></th>
+                  <td><span className={`agri-badge ${account.role === "POKTAN" ? styles.poktan : styles.admin}`}>{account.role === "POKTAN" ? "Poktan" : account.role === "PETANI" ? "Petani" : "Superadmin"}</span></td>
+                  <td><span className="agri-badge" data-active={!account.deletedAt}>{account.deletedAt ? "Dihapus" : "Aktif"}</span>
+                    {account.deletedAt && <small className="block">{formatDate(account.deletedAt)}</small>}
+                  </td>
+                  <td>{formatDate(account.createdAt)}</td>
+                  <td>{!account.deletedAt && <div className="flex flex-wrap gap-2">
                   <Link href={`/dashboard/akun?edit=${account.id}#form-akun`} className={styles.edit}
                     aria-label={`Ubah akun ${account.username}`} aria-current={editing ? "true" : undefined}>
                     <Pencil size={15} aria-hidden="true" /> Ubah
                   </Link>
                   {account.id !== actorId && <DeleteForm remove={deleteAccount.bind(null, account.id)} label="Hapus"
                     confirmation={"Hapus akses masuk untuk " + account.username + "?"} />}
-                </div>}
-              </li>
-            );
-          })}
-        </ul>
+                </div>}</td>
+                </tr>
+              );
+            })}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <div className="farm-divider grid justify-items-center gap-2 rounded-xl border border-dashed px-4 py-9 text-center">
           <span className={`${styles.icon} ${styles.total}`}><EmptyIcon size={20} aria-hidden="true" /></span>

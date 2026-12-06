@@ -36,7 +36,7 @@ export default async function MonitoringPage() {
   });
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="min-w-0">
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Live Monitor</h1>
 
       {fields.length === 0 ? (

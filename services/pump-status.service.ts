@@ -1,7 +1,8 @@
 import { ServerValue, type Database } from "firebase-admin/database";
 import { db } from "../lib/db.ts";
-import { firebaseDeviceKey, readNodeTelemetry, readPumpDemand } from "../lib/monitoring.ts";
+import { firebaseDeviceKey, isSensorOnline, readNodeTelemetry, readPumpDemand, readWaterThresholds } from "../lib/monitoring.ts";
 import { measurementKeys } from "../lib/sensor-logging-policy.ts";
+import { resolvePumpRuntime } from "../lib/pump-runtime.ts";
 
 const futureToleranceMs = 5000;
 
@@ -9,6 +10,8 @@ type SensorState = {
   name: string;
   status?: "ON" | "OFF";
   level?: number;
+  batas_on?: number;
+  batas_off?: number;
   reason?: string;
 };
 
@@ -16,29 +19,23 @@ function finiteNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function evaluateSensor(name: string, value: unknown, intervalMs: number, now: number): SensorState {
+function evaluateSensor(name: string, value: unknown, now: number): SensorState {
   if (value == null) return { name, reason: "data Firebase hilang" };
   if (typeof value !== "object" || Array.isArray(value)) return { name, reason: "payload tidak valid" };
 
   const data = value as Record<string, unknown>;
+  if (!isSensorOnline(finiteNumber(data.updated_at), now)) {
+    return { name, reason: "sensor OFFLINE berdasarkan updated_at" };
+  }
   const status = readPumpDemand(data);
   if (!status || (data.nama_sensor !== undefined && data.nama_sensor !== name) ||
-      data.sensor_valid === false || data.online === false || data.offline === true ||
-      (typeof data.status === "string" && ["INVALID", "OFFLINE"].includes(data.status.toUpperCase()))) {
-    return { name, reason: "identitas, status pompa, atau koneksi sensor tidak valid" };
+      data.sensor_valid === false ||
+      (typeof data.status === "string" && data.status.toUpperCase() === "INVALID")) {
+    return { name, reason: "identitas atau data kontrol sensor tidak valid" };
   }
 
-  const updated = finiteNumber(data.updated_at);
-  if (updated === undefined || !Number.isSafeInteger(updated) || updated < 1e9) {
-    return { name, reason: "updated_at tidak valid" };
-  }
-  const timestamp = updated < 1e12 ? updated * 1000 : updated;
-  if (timestamp - now > futureToleranceMs) return { name, reason: "updated_at berada di masa depan" };
-
-  if (now - timestamp >= 2 * intervalMs) return { name, reason: "data sensor kedaluwarsa" };
-
-  const level = finiteNumber(data.level_persen);
-  return { name, status, level: level !== undefined && level >= 0 && level <= 100 ? level : undefined };
+  const level = finiteNumber(data.tinggi_air_cm);
+  return { name, status, level: level !== undefined && level >= 0 ? level : undefined, ...readWaterThresholds(data) };
 }
 
 function countNames(devices: { name: string }[]) {
@@ -56,7 +53,7 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
       powerUnit: true,
       flowRate: true,
       field: { select: { id: true, name: true, address: true } },
-      sensors: { where: { type: { not: "WATER_FLOW" } }, select: { name: true, active: true, reportingIntervalMs: true } },
+      sensors: { where: { type: { not: "WATER_FLOW" } }, select: { name: true, active: true } },
     },
   });
   const pumpNames = countNames(pumps);
@@ -78,7 +75,7 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
       }
       try {
         const snapshot = await database.ref(`/monitoring_air/${name}`).get();
-        return evaluateSensor(name, snapshot.val(), sensor.reportingIntervalMs, Date.now());
+        return evaluateSensor(name, snapshot.val(), Date.now());
       } catch {
         return { name, reason: "pembacaan Firebase gagal" };
       }
@@ -89,6 +86,9 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
     const reasons = states.flatMap(({ name, reason }) => reason ? [`${name}: ${reason}`] : []);
     if (!states.length) reasons.push("tidak ada sensor terkait");
     const levels = states.flatMap(({ level }) => level === undefined ? [] : [level]);
+    const { batas_on, batas_off } = states[0] ?? {};
+    const sharedThresholds = batas_on !== undefined && batas_off !== undefined &&
+      states.every((state) => state.batas_on === batas_on && state.batas_off === batas_off);
     const details = {
       ...context, status_sensor: states, sensor_on: on, sensor_off: off,
       masalah_sensor: reasons,
@@ -99,36 +99,43 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
         console.warn("Penulisan pompa dilewati karena Firebase tidak terhubung atau worker berhenti", details);
         return;
       }
-      const previous = await ref.get().then((snapshot) => snapshot.val(), () => null);
-      // Read dashboard settings after telemetry so a mode change during collection takes effect.
-      const control = await db.fieldPump.findUnique({
-        where: { id, name },
-        select: { active: true, automatic: true },
-      });
-      if (!control || !canWrite()) return;
+      await db.$transaction(async (tx) => {
+        // Serialize Firebase commands with dashboard mode changes and other workers.
+        await tx.$queryRaw`SELECT id FROM "FieldPump" WHERE id = ${id} FOR UPDATE`;
+        const control = await tx.fieldPump.findUnique({
+          where: { id, name },
+          select: { active: true, automatic: true, runningSince: true, countdownStartedAt: true, offAt: true },
+        });
+        if (!control || !canWrite()) return;
 
-      const { active, automatic } = control;
-      const running = automatic ? reasons.length === 0 && on > 0 : active;
-      const status = running ? "ON" : "OFF";
-      const mode = automatic ? "AUTO" : "MANUAL";
-      const condition = automatic && reasons.length ? "FAIL_SAFE" : "NORMAL";
-      await ref.set({
-        nama_pompa: name,
-        status_pompa: status,
-        mode,
-        kondisi: condition,
-        uptime_ms: Math.floor(process.uptime() * 1000),
-        updated_at: ServerValue.TIMESTAMP,
-        jumlah_sensor: sensors.length,
-        sensor_on: on,
-        sensor_off: off,
-        status_sensor: Object.fromEntries(states.flatMap(({ name, status }) => status ? [[name, status]] : [])),
-        level_minimum: levels.length ? Math.min(...levels) : null,
-        level_maksimum: levels.length ? Math.max(...levels) : null,
-        batas_on: finiteNumber(previous?.batas_on) ?? null,
-        batas_off: finiteNumber(previous?.batas_off) ?? null,
-      });
-      console.info("Penulisan pompa berhasil", { ...details, keputusan: status, mode, kondisi: condition });
+        const runtime = resolvePumpRuntime(control, on > 0, new Date());
+        const status = runtime.runningSince ? "ON" : "OFF";
+        const mode = control.automatic ? "AUTO" : "MANUAL";
+        const condition = control.automatic && status === "OFF" && reasons.length ? "FAIL_SAFE" : "NORMAL";
+        await ref.set({
+          nama_pompa: name,
+          status_pompa: status,
+          mode,
+          kondisi: condition,
+          uptime_ms: Math.floor(process.uptime() * 1000),
+          updated_at: ServerValue.TIMESTAMP,
+          jumlah_sensor: sensors.length,
+          sensor_on: on,
+          sensor_off: off,
+          status_sensor: Object.fromEntries(states.flatMap(({ name, status }) => status ? [[name, status]] : [])),
+          level_minimum: levels.length ? Math.min(...levels) : null,
+          level_maksimum: levels.length ? Math.max(...levels) : null,
+          level_unit: "cm",
+          batas_on: sharedThresholds ? batas_on : null,
+          batas_off: sharedThresholds ? batas_off : null,
+          batas_unit: sharedThresholds ? "cm" : null,
+        });
+        if (runtime.runningSince !== control.runningSince ||
+            runtime.countdownStartedAt !== control.countdownStartedAt || runtime.offAt !== control.offAt) {
+          await tx.fieldPump.update({ where: { id }, data: runtime });
+        }
+        console.info("Penulisan pompa berhasil", { ...details, keputusan: status, mode, kondisi: condition });
+      }, { timeout: 15_000 });
     } catch (error) {
       console.error("Penulisan pompa gagal", { ...details, error: error instanceof Error ? error.name : "UnknownError" });
     }

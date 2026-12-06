@@ -4,11 +4,12 @@ import {
   Power, Radio, Waves, X,
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { PumpIllustration } from "@/components/pump-illustration";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { NodeTelemetry, PumpReading, WaterReading } from "@/lib/monitoring";
 import { sensorTypes } from "../lahan/sensor-types";
-import { formatUpdatedAt, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
+import { formatUpdatedAt, formatWaterHeight, tankFillPercent, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
 import styles from "./water-tank.module.css";
 import { MonitorHistoryChart } from "./monitor-history-chart";
 
@@ -139,26 +140,24 @@ export const PumpMonitorCard = memo(function PumpMonitorCard({
 }) {
   const telemetry = workerOnline ? reading : undefined;
   const running = telemetry?.status_pompa === "ON";
-  const missing = reading?.kondisi === "SENSOR_HILANG";
+  const failSafe = telemetry?.kondisi === "FAIL_SAFE";
 
   return (
     <Card className={`${cardClass} p-4 sm:p-5`}>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.25fr)] lg:gap-5">
         <div className="flex items-start gap-3">
-          <span className={`grid size-14 shrink-0 place-items-center rounded-xl ${running ? "bg-emerald-50 text-[#059669]" : "bg-slate-100 text-slate-600"}`}>
-            <Power size={27} aria-hidden="true" />
-          </span>
+          <PumpIllustration className="agri-pump-art" />
           <div className="min-w-0">
             <h4 className="text-lg font-semibold wrap-anywhere">{pump.name}</h4>
             <div className="mt-2 flex flex-wrap gap-1.5">
               <DeviceStatusBadge status={nodeOnline ? "ONLINE" : node?.updatedAt || node?.online === false ? "OFFLINE" : "KONEKSI_TIDAK_DIKETAHUI"} />
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-slate-600">
-              <span>Perintah worker</span>
+              <span>Perintah pompa</span>
               {telemetry ? <DeviceStatusBadge status={telemetry.status_pompa} pulse={running} /> : <span>—</span>}
               {telemetry?.mode && <DeviceStatusBadge status={telemetry.mode} />}
             </div>
-            <p className="mt-2 text-sm text-slate-600">Kondisi perangkat <span className="font-semibold text-slate-800">{missing ? "Sensor hilang" : telemetry?.kondisi?.replaceAll("_", " ") ?? "—"}</span></p>
+            <p className="mt-2 text-sm text-slate-600">Kondisi kontrol <span className="font-semibold text-slate-800">{failSafe ? "Pengaman aktif" : telemetry?.kondisi?.replaceAll("_", " ") ?? "—"}</span></p>
           </div>
         </div>
         <div className="border-t border-slate-200 pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
@@ -166,14 +165,14 @@ export const PumpMonitorCard = memo(function PumpMonitorCard({
             ["Jumlah sensor", telemetry?.jumlah_sensor ?? pump.sensors.length],
             ["Sensor ON", measurement(telemetry?.sensor_on)],
             ["Sensor OFF", measurement(telemetry?.sensor_off)],
-            ["Level minimum", measurement(telemetry?.level_minimum, "%")],
-            ["Level maksimum", measurement(telemetry?.level_maksimum, "%")],
+            ["Tinggi air minimum", formatWaterHeight(telemetry?.level_minimum)],
+            ["Tinggi air maksimum", formatWaterHeight(telemetry?.level_maksimum)],
           ]} />
         </div>
         <div className="border-t border-slate-200 pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
           <Metrics values={[
-            ["Batas pengisian ON", measurement(telemetry?.batas_on, "%")],
-            ["Batas pengisian OFF", measurement(telemetry?.batas_off, "%")],
+            ["Batas pengisian ON", formatWaterHeight(telemetry?.batas_on)],
+            ["Batas pengisian OFF", formatWaterHeight(telemetry?.batas_off)],
             ["Pembaruan terakhir", formatUpdatedAt(reading?.updated_at)],
             ["Uptime", measurement(telemetry?.uptime_ms === undefined ? undefined : Math.floor(telemetry.uptime_ms / 1000), " dtk")],
             ["Status relay", nodeOnline ? node?.pumpStatus : undefined],
@@ -181,10 +180,10 @@ export const PumpMonitorCard = memo(function PumpMonitorCard({
           ]} />
         </div>
       </div>
-      {missing && (
+      {failSafe && (
         <p className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm font-medium text-amber-900">
           <AlertTriangle size={18} className="shrink-0" aria-hidden="true" />
-          {workerOnline ? "Pompa melaporkan sensor hilang. Sebagian pembacaan mungkin tidak tersedia." : "Kondisi terakhir yang tercatat adalah sensor hilang."}
+          Kontrol otomatis mengirim perintah OFF karena data sensor belum lengkap atau tidak valid.
         </p>
       )}
       {children}
@@ -201,14 +200,14 @@ export const PumpMonitorCard = memo(function PumpMonitorCard({
 const tankScale = [0, 20, 40, 60, 80, 100];
 const tankY = (percent: number) => 106 - percent;
 
-function WaterTank({ level, min, max }: { level?: number; min?: number; max?: number }) {
+function WaterTank({ level, min, max, tankHeight }: { level?: number; min?: number; max?: number; tankHeight?: number }) {
   const id = useId();
   const clipId = `${id}-clip`;
   const waterId = `${id}-water`;
   const glassId = `${id}-glass`;
 
   return (
-    <svg aria-hidden="true" className="h-28 w-full min-w-0" viewBox="0 0 94 112">
+    <svg aria-hidden="true" className="h-28 w-full min-w-0" viewBox="0 0 108 112">
       <defs>
         <clipPath id={clipId}><rect x="9" y="6" width="48" height="100" rx="8" /></clipPath>
         <linearGradient id={waterId} x2="0%" y2="100%">
@@ -234,7 +233,7 @@ function WaterTank({ level, min, max }: { level?: number; min?: number; max?: nu
       {tankScale.map((tick) => (
         <g key={tick} className="fill-slate-600 text-[9px] tabular-nums">
           <path d={`M59 ${tankY(tick)} h5`} stroke="#94a3b8" />
-          <text x="67" y={tankY(tick)} dominantBaseline="central">{tick}%</text>
+          <text x="67" y={tankY(tick)} dominantBaseline="central">{formatWaterHeight(tankHeight === undefined ? undefined : tick * tankHeight / 100)}</text>
         </g>
       ))}
       {min !== undefined && (
@@ -247,21 +246,21 @@ function WaterTank({ level, min, max }: { level?: number; min?: number; max?: nu
   );
 }
 
-function WaterTankGauge({ level, height, min, max, stored }: {
-  level?: number; height?: number; min?: number; max?: number; stored: boolean;
+export function WaterTankGauge({ height, min, max, tankHeight, stored = false }: {
+  height?: number; min?: number; max?: number; tankHeight?: number; stored?: boolean;
 }) {
   return (
     <div className="grid grid-cols-[3fr_2fr] items-center rounded-xl border border-slate-200 bg-slate-50 p-4">
       <div className="min-w-0">
         <p className="text-sm font-medium text-slate-600">{stored ? "Level air terakhir" : "Level air"}</p>
-        <p className="text-4xl font-bold tracking-tight tabular-nums">{measurement(level, "%")}</p>
-        <p className="mt-0.5 text-sm text-slate-600">Tinggi air {measurement(height, " cm")}</p>
+        <p className="text-4xl font-bold tracking-tight tabular-nums">{formatWaterHeight(height) ?? "—"}</p>
         <p className="mt-2 flex flex-wrap gap-x-2 text-sm font-medium text-slate-700">
-          <span>Min {measurement(min, "%")}</span>
-          <span>Maks {measurement(max, "%")}</span>
+          <span>ON {formatWaterHeight(min) ?? "—"}</span>
+          <span>OFF {formatWaterHeight(max) ?? "—"}</span>
         </p>
       </div>
-      <WaterTank level={level} min={min} max={max} />
+      {!!tankHeight && tankHeight > 0 && <WaterTank level={tankFillPercent(height, tankHeight)}
+        min={tankFillPercent(min, tankHeight)} max={tankFillPercent(max, tankHeight)} tankHeight={tankHeight} />}
     </div>
   );
 }
@@ -269,7 +268,7 @@ function WaterTankGauge({ level, height, min, max, stored }: {
 const SensorRealtimeChart = memo(function SensorRealtimeChart({ history, online }: { history: Reading[]; online: boolean }) {
   const fillId = useId();
   const samples = history.flatMap((reading) => reading.tinggi_air_cm < 0 || reading.jarak_cm < 0
-    ? [] : [{ time: timestamp(reading.updated_at) || reading.receivedAt, level: reading.level_persen }])
+    ? [] : [{ time: timestamp(reading.updated_at) || reading.receivedAt, level: reading.tinggi_air_cm }])
     .sort((a, b) => a.time - b.time);
 
   return (
@@ -292,9 +291,9 @@ const SensorRealtimeChart = memo(function SensorRealtimeChart({ history, online 
               </defs>
               <CartesianGrid vertical={false} stroke="#e2e8f0" />
               <XAxis dataKey="time" type="number" domain={["dataMin", "dataMax"]} tickFormatter={(value) => timeFormat.format(value)} tick={{ fontSize: 12, fill: "#475569" }} minTickGap={32} tickLine={false} axisLine={false} />
-              <YAxis domain={[0, 100]} allowDataOverflow ticks={[0, 20, 80, 100]} tickFormatter={(value) => `${value}%`} width={42} tick={{ fontSize: 12, fill: "#475569" }} tickLine={false} axisLine={false} />
+              <YAxis domain={[0, "auto"]} width={42} tick={{ fontSize: 12, fill: "#475569" }} tickLine={false} axisLine={false} />
               <Tooltip labelFormatter={(value) => formatUpdatedAt(Number(value))} />
-              <Area type="monotone" dataKey="level" name="Level air" unit="%" stroke="#059669" strokeWidth={2} fill={`url(#${fillId})`} dot={samples.length === 1} isAnimationActive={false} />
+              <Area type="monotone" dataKey="level" name="Ketinggian air" unit=" cm" stroke="#059669" strokeWidth={2} fill={`url(#${fillId})`} dot={samples.length === 1} isAnimationActive={false} />
             </AreaChart>
           </ResponsiveContainer>
         )}
@@ -334,18 +333,19 @@ export const WaterSensorCard = memo(function WaterSensorCard({
           {current && <DeviceStatusBadge status={invalid ? "ERROR" : current.status} />}
         </div>
       </header>
-      <Metrics values={nodeMetrics(online ? node : undefined)} />
+      <Metrics values={[
+        ["Terakhir mengirim", formatUpdatedAt(node?.updatedAt ?? reading?.updated_at)],
+        ...nodeMetrics(online ? node : undefined),
+      ]} />
       {isWaterSensor ? (
         <>
-          <WaterTankGauge level={gaugeReading?.level_persen} height={gaugeReading?.tinggi_air_cm} stored={stored !== undefined}
-            min={min !== undefined && min >= 0 && min <= 100 ? min : undefined}
-            max={max !== undefined && max >= 0 && max <= 100 ? max : undefined} />
+          <WaterTankGauge height={gaugeReading?.tinggi_air_cm} tankHeight={gaugeReading?.tinggi_tangki_cm}
+            stored={stored !== undefined} min={min} max={max} />
           <Metrics values={[
             ["Jarak sensor", measurement(current?.jarak_cm, " cm")],
             ["Tinggi air", measurement(current?.tinggi_air_cm, " cm")],
             ["Tinggi tangki", measurement(current?.tinggi_tangki_cm, " cm")],
             ["Permintaan pompa", current?.status_pompa],
-            ["Pembaruan terakhir", formatUpdatedAt(reading?.updated_at ?? history.at(-1)?.updated_at)],
           ]} />
           <MonitorHistoryChart sensor={sensor}>
             <SensorRealtimeChart history={history} online={online} />

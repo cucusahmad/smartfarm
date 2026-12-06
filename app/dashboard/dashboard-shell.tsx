@@ -28,8 +28,8 @@ export function DashboardShell({ username, role, children }: { username: string;
   const mobileLabel = mobileOpen ? "Tutup navigasi" : "Buka navigasi";
 
   return (
-    <div className="farm-shell min-h-dvh">
-      <header className="farm-dashboard-header farm-divider sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b px-3 sm:px-6">
+    <div className="farm-shell agri-admin min-h-dvh">
+      <header className="farm-dashboard-header agri-header farm-divider sticky top-0 z-30 flex items-center justify-between gap-2 border-b px-3 sm:px-6">
         <div className="flex items-center gap-2 sm:gap-4">
           <Button type="button" variant="ghost" className="farm-button-ghost size-10 px-0 lg:hidden" aria-controls="dashboard-sidebar" aria-expanded={mobileOpen} aria-label={mobileLabel} onClick={() => setMobileOpen(!mobileOpen)}>
             {mobileOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
@@ -60,10 +60,11 @@ export function DashboardShell({ username, role, children }: { username: string;
         </div>
       </header>
       <div className={collapsed ? "lg:grid lg:grid-cols-[72px_minmax(0,1fr)]" : "lg:grid lg:grid-cols-[230px_minmax(0,1fr)]"}>
-        <aside id="dashboard-sidebar" className={`farm-sidebar farm-divider border-b p-3 lg:sticky lg:top-16 lg:block lg:h-[calc(100dvh-4rem)] lg:self-start lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-5 ${mobileOpen ? "block" : "hidden"}`}>
+        <aside id="dashboard-sidebar" className={`farm-sidebar agri-sidebar farm-divider border-b p-3 lg:sticky lg:top-16 lg:block lg:h-[calc(100dvh-4rem)] lg:self-start lg:overflow-y-auto lg:border-r lg:border-b-0 lg:py-5 ${mobileOpen ? "block" : "hidden"}`}>
+          <p className={collapsed ? "sr-only" : "agri-role"}>{role === "SUPERADMIN" ? "Superadmin" : "Kelompok tani"}</p>
           <DashboardNav role={role} collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
         </aside>
-        <main className="mx-auto w-full min-w-0 max-w-[1500px] px-5 py-8 sm:px-8 lg:px-10 lg:py-10">
+        <main className="mx-auto w-full min-w-0 max-w-[1680px] px-3 py-5 sm:px-6 lg:px-8 lg:py-7">
           {children}
         </main>
       </div>

@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUpRight, Bell, ChevronDown, CircleAlert, Clock3, Droplet, History, House, LogOut, Power, Sprout, UserRound, Waves, WifiOff } from "lucide-react";
+import Image from "next/image";
+import Link from "next/link";
+import { PumpIllustration } from "@/components/pump-illustration";
+import { useNetworkOnline } from "@/components/use-network-online";
+import { formatUpdatedAt, formatWaterHeight, tankFillPercent } from "../monitoring/monitor-data";
+import { isSensorOnline } from "@/lib/monitoring";
+import { PumpTiming, type LivePumpRuntime } from "../monitoring/pump-timing";
 import type { NodeTelemetry, WaterReading } from "@/lib/monitoring";
 import { updateFieldPump } from "../lahan/actions";
 import { isOnline, timestamp, type Connection, type Pump } from "../monitoring/monitor-data";
@@ -27,7 +34,7 @@ const navigation = [
 const conditions = {
   NORMAL: { label: "Air Cukup", tone: "green" },
   RENDAH: { label: "Air Rendah", tone: "amber" },
-  PENUH: { label: "Air Penuh", tone: "blue" },
+  PENUH: { label: "Batas Isi Tercapai", tone: "blue" },
 };
 const card = styles.card;
 
@@ -44,7 +51,7 @@ export function FarmerMonitor({ fields, username, fontClassName }: { fields: Fie
   return (
     <div className={`${styles.shell} ${fontClassName}`}>
       <header className={styles.header}>
-        <div className={styles.brand}><span><Sprout size={22} aria-hidden="true" /></span> SmartFarm</div>
+        <div className={styles.brand}><Image src="/agriconnect.svg" width={36} height={36} alt="" /> AgriConnect</div>
         <div className={styles.headerAccount}><UserRound size={17} aria-hidden="true" /><span>{username}</span></div>
       </header>
       <main className={styles.main}>
@@ -92,14 +99,20 @@ export function FarmerMonitor({ fields, username, fontClassName }: { fields: Fie
 
 function FieldMonitor({ field, view }: { field: Field; view: View }) {
   const [pumps, setPumps] = useState<Pump[]>([]);
-  const [connection, setConnection] = useState<Connection>("loading");
+  const networkOnline = useNetworkOnline();
+  const [streamConnection, setConnection] = useState<Connection>("loading");
   const [live, setLive] = useState<LiveData>();
+  const [runtime, setRuntime] = useState<LivePumpRuntime[]>([]);
   const [lastReadings, setLastReadings] = useState(new Map<string, WaterReading>());
   const [recentStops, setRecentStops] = useState(new Map<string, number>());
   const [now, setNow] = useState(0);
 
+  const connection = networkOnline ? streamConnection : "error";
+
   useEffect(() => {
+    if (!networkOnline) return;
     const stream = new EventSource(`/api/monitoring/${field.id}?live=1`);
+    stream.addEventListener("pump-runtime", (event: MessageEvent<string>) => setRuntime(JSON.parse(event.data)));
     let previousPumpNodes = new Map<string, NodeTelemetry>();
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     stream.addEventListener("devices", (event: MessageEvent<string>) => setPumps(JSON.parse(event.data) as Pump[]));
@@ -129,9 +142,11 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
     stream.onerror = () => setConnection("error");
     return () => {
       stream.close();
+      setConnection("loading");
+      setRuntime([]);
       window.clearInterval(timer);
     };
-  }, [field.id]);
+  }, [field.id, networkOnline]);
 
   const currentReadings = new Map(live?.readings.map((reading) => [reading.nama_sensor, reading]));
   const sensorNodes = new Map(live?.sensorNodes);
@@ -140,9 +155,7 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
     const current = currentReadings.get(sensor.name);
     const node = sensorNodes.get(sensor.name);
     const reading = sensor.type === "WATER_LEVEL" ? current ?? lastReadings.get(sensor.name) : undefined;
-    const online = sensor.active && connection === "ready" && node?.online !== false &&
-      (sensor.type !== "WATER_LEVEL" || !!current) &&
-      isOnline(sensor.type === "WATER_LEVEL" ? current?.updated_at : node?.updatedAt, now, sensor.reportingIntervalMs * 2);
+    const online = sensor.active && isSensorOnline(node?.updatedAt ?? current?.updated_at ?? reading?.updated_at, now);
     return { sensor, reading, node, online };
   }));
   const water = sensors.filter(({ sensor }) => sensor.type === "WATER_LEVEL");
@@ -162,7 +175,7 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
       ? "Kondisi air belum dapat dipastikan." : "Belum ada data ketinggian air untuk lahan ini." }
     : low ? { label: "Membutuhkan Air", tone: "amber", text: "Lahan Anda membutuhkan pengairan." }
       : water.filter(({ online }) => online).every(({ reading }) => reading?.status === "PENUH")
-        ? { ...conditions.PENUH, text: "Air penuh di titik pemantauan yang terhubung." }
+        ? { ...conditions.PENUH, text: "Air telah mencapai batas berhenti isi di titik pemantauan yang terhubung." }
         : { ...conditions.NORMAL, text: "Air mencukupi di titik pemantauan yang terhubung." };
 
   function onPumpSaved(updated: PumpSettings) {
@@ -188,7 +201,7 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
           ))}
           {connection === "error" && (
             <div className={styles.connectionError}>
-              <p role="status">Sambungan terputus.</p>
+              <p role="status">{networkOnline ? "Sambungan terputus." : "Koneksi internet tidak tersedia."}</p>
               <button type="button" className={styles.button} onClick={() => window.location.reload()}>Muat ulang halaman</button>
             </div>
           )}
@@ -198,14 +211,15 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
         <h2 className={styles.heading}><Droplet size={19} aria-hidden="true" />Pompa air</h2>
         {connection === "loading" && !pumps.length && <p role="status">Memuat pompa…</p>}
         {connection === "ready" && !pumps.length && <p className={card}>Belum ada pompa di lahan ini.</p>}
-        {pumpItems.map((item) => <PumpCard key={item.pump.id} {...item} connection={connection} onSaved={onPumpSaved} />)}
+        {pumpItems.map((item) => <PumpCard key={item.pump.id} {...item} connection={connection} onSaved={onPumpSaved}
+          runtime={runtime.find(({ id }) => id === item.pump.id)} now={now} />)}
       </section>
       {view === "Beranda" && connection !== "loading" && (
         <>
           <section className={`${styles.deviceGrid} ${styles.sensorGrid}`} aria-label="Titik pemantauan">
             <h2 className={styles.heading}><Waves size={19} aria-hidden="true" />Pemantauan air</h2>
             {connection === "ready" && !sensors.length && <p className={card}>Belum ada sensor di lahan ini.</p>}
-            {sensors.map((item) => <SensorCard key={item.sensor.id} {...item} now={now} />)}
+            {sensors.map((item) => <SensorCard key={item.sensor.id} {...item} />)}
           </section>
           <div className={styles.overview}>
             {((sensors.length > 0 && connection === "ready") || running > 0 || stopped) && (
@@ -243,6 +257,7 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
       )}
       {view === "Riwayat" && (
         <section className={card}>
+          <Link href="/dashboard/actuator-history" className="mb-3 inline-block underline">History Pompa</Link>
           <h2 className={styles.heading}><History size={19} aria-hidden="true" />Riwayat air</h2>
           {water.length ? <HistoryPicker sensors={water.map(({ sensor }) => sensor)} /> : (
             <p className="mt-2">{connection === "loading" ? "Memuat titik pemantauan…" : connection === "error"
@@ -254,22 +269,25 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
   );
 }
 
-function PumpCard({ pump, online, actual, connection, onSaved }: {
+function PumpCard({ pump, online, actual, connection, onSaved, runtime, now }: {
   pump: Pump;
   online: boolean;
   actual?: "ON" | "OFF";
   connection: Connection;
+  runtime?: LivePumpRuntime;
+  now: number;
   onSaved: (pump: PumpSettings) => void;
 }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
 
   async function save(change: { automatic: boolean } | { active: boolean }) {
+    if (!navigator.onLine || connection !== "ready" || pending) return;
     setPending(true);
     setMessage("");
     try {
       const updated = await updateFieldPump(pump.id, change);
-      if (updated) onSaved(updated);
+      if (updated && navigator.onLine) onSaved(updated);
       else setMessage("Tidak dapat menjalankan perintah. Silakan coba kembali.");
     } catch {
       setMessage("Tidak dapat menjalankan perintah. Silakan coba kembali.");
@@ -281,114 +299,73 @@ function PumpCard({ pump, online, actual, connection, onSaved }: {
   return (
     <article className={card}>
       <div className={styles.pumpHeader}>
-        <PumpIllustration />
+        <PumpIllustration className={styles.pumpArt} />
         <div className={styles.deviceInfo}>
           <h3>{pump.name}</h3>
           <p className={styles.connection} data-online={online}>
             {connection === "loading" ? "Memeriksa sambungan…" : online ? "Pompa terhubung" : "Pompa tidak terhubung"}
           </p>
           <p className={styles.badge} data-tone={actual === "ON" ? "green" : "gray"} aria-live="polite">
-            <Power size={14} aria-hidden="true" />{actual === "ON" ? "Menyala" : actual === "OFF" ? "Mati" : "Status Belum Diketahui"}
+            <Power size={14} aria-hidden="true" />{actual ?? "Status Belum Diketahui"}
           </p>
         </div>
       </div>
+      {connection === "ready" && <PumpTiming runtime={runtime} automatic={pump.automatic} now={now} />}
       <div role="group" aria-label={`Mode pompa ${pump.name}`} className={styles.segmented}>
         <button type="button" className={styles.button} aria-pressed={pump.automatic}
-          disabled={pending} onClick={() => { if (!pump.automatic) void save({ automatic: true }); }}>Otomatis</button>
+          disabled={pending || connection !== "ready"} onClick={() => { if (!pump.automatic) void save({ automatic: true }); }}>Otomatis</button>
         <button type="button" className={styles.button} aria-pressed={!pump.automatic}
-          disabled={pending} onClick={() => { if (pump.automatic) void save({ automatic: false }); }}>Manual</button>
+          disabled={pending || connection !== "ready"} onClick={() => { if (pump.automatic) void save({ automatic: false }); }}>Manual</button>
       </div>
       {!pump.automatic && (
         <div role="group" aria-label={`Perintah manual ${pump.name}`} className={styles.commands}>
           <button type="button" className={`${styles.button} ${styles.turnOn}`} aria-pressed={pump.active}
-            disabled={pending} onClick={() => { if (!pump.active) void save({ active: true }); }}>Nyalakan (ON)</button>
+            disabled={pending || connection !== "ready"} onClick={() => { if (!pump.active) void save({ active: true }); }}>Nyalakan (ON)</button>
           <button type="button" className={`${styles.button} ${styles.turnOff}`} aria-pressed={!pump.active}
-            disabled={pending} onClick={() => { if (pump.active) void save({ active: false }); }}>Matikan (OFF)</button>
+            disabled={pending || connection !== "ready"} onClick={() => { if (pump.active) void save({ active: false }); }}>Matikan (OFF)</button>
         </div>
       )}
       <p role="status" className={styles.feedback}>
-        {pending ? "Menyimpan…" : message}
+        {pending ? "Menyimpan…" : connection === "ready" ? message : ""}
       </p>
     </article>
   );
 }
 
-function PumpIllustration() {
-  const id = useId();
-  return (
-    <svg className={styles.pumpArt} viewBox="0 0 144 112" aria-hidden="true">
-      <defs>
-        <linearGradient id={id + "-motor"} x2="0" y2="1">
-          <stop stopColor="#43A27F" />
-          <stop offset="1" stopColor="#145442" />
-        </linearGradient>
-        <linearGradient id={id + "-housing"} x2="1" y2="1">
-          <stop stopColor="#7AC4B4" />
-          <stop offset=".56" stopColor="#347E72" />
-          <stop offset="1" stopColor="#164C47" />
-        </linearGradient>
-      </defs>
-      <ellipse cx="73" cy="95" rx="54" ry="6" fill="#16352A" opacity=".1" />
-      <path d="M34 81h13l-3 10H28zm49 0h16l5 10H80z" fill="#244B45" />
-      <rect x="22" y="89" width="89" height="6" rx="3" fill="#28534A" />
-      <path d="M80 49V29a9 9 0 0 1 9-9h21v14H96v15" fill="#589B91" stroke="#326C65" strokeWidth="2" />
-      <rect x="108" y="17" width="7" height="20" rx="2" fill="#2C6E65" />
-      <rect x="33" y="43" width="29" height="10" rx="3" fill="#204E42" />
-      <rect x="17" y="51" width="66" height="32" rx="14" fill={`url(#${id}-motor)`} />
-      <path d="M22 58h47m-49 6h49m-49 6h49m-46 6h46" stroke="#B5E3CE" strokeOpacity=".55" strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M96 59h29v16H96z" fill="#6AAC9F" stroke="#34776D" strokeWidth="2" />
-      <rect x="123" y="56" width="6" height="22" rx="2" fill="#2D6B63" />
-      <circle cx="83" cy="67" r="24" fill={`url(#${id}-housing)`} />
-      <circle cx="83" cy="67" r="17" fill="#2B6D65" stroke="#A6D9CB" />
-      <circle cx="83" cy="67" r="12" fill="#195C53" />
-      <path d="M83 59c-2 4-5 6-5 9a5 5 0 0 0 10 0c0-3-3-5-5-9Z" fill="#DBF4EC" />
-      <path d="M83 46v1m0 40v1M62 67h1m40 0h1" stroke="#D1EFE4" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function relativeTime(value: number | undefined, now: number) {
-  const time = timestamp(value);
-  if (!time) return "Waktu pembaruan belum tersedia";
-  const minutes = Math.max(0, Math.floor((now - time) / 60_000));
-  if (minutes < 1) return "Baru saja";
-  if (minutes < 60) return `${minutes} menit yang lalu`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours} jam yang lalu` : `${Math.floor(hours / 24)} hari yang lalu`;
-}
-
-function SensorCard({ sensor, reading, node, online, now }: {
-  sensor: Sensor; reading?: WaterReading; node?: NodeTelemetry; online: boolean; now: number;
+function SensorCard({ sensor, reading, node, online }: {
+  sensor: Sensor; reading?: WaterReading; node?: NodeTelemetry; online: boolean;
 }) {
   const [details, setDetails] = useState(false);
   const condition = reading ? conditions[reading.status] : undefined;
+  const height = formatWaterHeight(reading?.tinggi_air_cm);
+  const fill = tankFillPercent(reading?.tinggi_air_cm, reading?.tinggi_tangki_cm);
   return (
     <article className={card}>
       <div className={styles.sensorHeader}>
         <span><Waves size={19} aria-hidden="true" /></span>
         <div className={styles.deviceInfo}>
           <h3>{sensor.name}</h3>
-          <p className={styles.connection} data-online={online}>{online ? "Sensor terhubung" : "Sensor tidak terhubung"}</p>
+          <p className={styles.connection} data-online={online}>{online ? "ONLINE" : "OFFLINE"}</p>
         </div>
       </div>
       {sensor.type === "WATER_LEVEL" && (
         <div className={styles.measurement}>
           <div>
-            {reading ? <p className={styles.level}>{Math.round(reading.tinggi_air_cm)} <span>cm</span></p>
+            {height ? <p className={styles.level}>{height}</p>
               : <p className={styles.noReading}>Tinggi air belum tersedia</p>}
             {online && condition && <p className={styles.badge} data-tone={condition.tone}>{condition.label}</p>}
             {!online && reading && <p className={styles.badge} data-tone="gray">Data Terakhir</p>}
           </div>
-          <div aria-hidden="true" className={styles.gauge} data-online={online}>
-            {reading && reading.level_persen > 0 && <div className={styles.water} style={{ height: `${reading.level_persen}%` }}>
+          {fill !== undefined && <div aria-hidden="true" className={styles.gauge} data-online={online}>
+            {fill > 0 && <div className={styles.water} style={{ height: `${fill}%` }}>
               <svg viewBox="0 0 84 14" preserveAspectRatio="none">
                 <path d="M0 7 Q 10 1 21 7 T 42 7 T 63 7 T 84 7 V14 H0Z" fill="currentColor" />
               </svg>
             </div>}
-          </div>
+          </div>}
         </div>
       )}
-      <p className={styles.updated}><Clock3 size={15} aria-hidden="true" />{relativeTime(reading?.updated_at ?? node?.updatedAt, now)}</p>
+      <p className={styles.updated}><Clock3 size={15} aria-hidden="true" />{formatUpdatedAt(node?.updatedAt ?? reading?.updated_at)}</p>
       <button type="button" className={`${styles.button} ${styles.detailsButton}`} aria-expanded={details}
         onClick={() => setDetails(!details)}>{details ? "Tutup Detail" : "Lihat Detail"}
         {details ? <ChevronDown size={17} aria-hidden="true" /> : <ArrowUpRight size={17} aria-hidden="true" />}
@@ -399,8 +376,8 @@ function SensorCard({ sensor, reading, node, online, now }: {
             <div><dt className="font-semibold">Baterai panel surya</dt><dd>{node?.batteryPercent !== undefined ? `${Math.round(node.batteryPercent)}%` : "Belum tersedia"}</dd></div>
             <div><dt className="font-semibold">Kekuatan sinyal</dt><dd>{node?.rssi === undefined ? "Belum tersedia" : node.rssi >= -67 ? "Kuat" : node.rssi >= -80 ? "Sedang" : "Lemah"}</dd></div>
             {sensor.type === "WATER_LEVEL" && <>
-              <div><dt className="font-semibold">Mulai isi air</dt><dd>{reading?.batas_on === undefined ? "Belum tersedia" : `${reading.batas_on}%`}</dd></div>
-              <div><dt className="font-semibold">Berhenti isi air</dt><dd>{reading?.batas_off === undefined ? "Belum tersedia" : `${reading.batas_off}%`}</dd></div>
+              <div><dt className="font-semibold">Batas mulai isi air</dt><dd>{formatWaterHeight(reading?.batas_on) ?? "Belum tersedia"}</dd></div>
+              <div><dt className="font-semibold">Batas berhenti isi air</dt><dd>{formatWaterHeight(reading?.batas_off) ?? "Belum tersedia"}</dd></div>
             </>}
           </dl>
           {sensor.type === "WATER_LEVEL" && <FarmerHistory sensorId={sensor.id} />}

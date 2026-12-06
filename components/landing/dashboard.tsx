@@ -6,7 +6,7 @@ import { SectionHeading } from "./shared";
 export function Dashboard() {
   return <section id="dashboard-demo" className="sf-section">
     <div className="sf-container">
-      <SectionHeading label="Dashboard SmartFarm" title="Lihat kondisi lahan dalam satu tampilan.">
+      <SectionHeading label="Dashboard AgriConnect" title="Lihat kondisi lahan dalam satu tampilan.">
         Jelajahi data simulasi dan coba pilihan mode pengairan.
       </SectionHeading>
       <Card className="sf-dashboard">

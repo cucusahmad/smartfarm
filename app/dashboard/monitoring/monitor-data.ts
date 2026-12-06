@@ -44,3 +44,15 @@ export function latestReadings<T extends PumpReading | WaterReading>(
   return previous.size === next.size && [...next].every(([key, item]) => previous.get(key) === item)
     ? previous : next;
 }
+
+const waterHeightFormat = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
+
+export function formatWaterHeight(height?: number) {
+  if (height === undefined || height < 0 || !Number.isFinite(height)) return;
+  return waterHeightFormat.format(height) + " cm";
+}
+
+export function tankFillPercent(height?: number, tankHeight?: number) {
+  if (height === undefined || height < 0 || tankHeight === undefined || tankHeight <= 0) return;
+  return Math.min(100, height / tankHeight * 100);
+}

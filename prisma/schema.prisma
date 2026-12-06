@@ -117,6 +117,7 @@ model ActuatorHistory {
 
   @@index([pumpId, id])
   @@index([fieldId, id])
+  @@index([recordedAt, id])
   @@map("actuator_history")
 }
 
@@ -135,6 +136,9 @@ model FieldPump {
   maxHead      Decimal   @db.Decimal(14, 4)
   automatic    Boolean
   active       Boolean
+  runningSince DateTime?
+  countdownStartedAt DateTime?
+  offAt        DateTime?
   sensors      PumpSensor[]
 
   @@index([fieldId])

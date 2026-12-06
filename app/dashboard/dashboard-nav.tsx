@@ -14,7 +14,7 @@ const items = [
   { href: "/dashboard/lahan", segment: "lahan", label: "Manajemen lahan", icon: MapPin },
   { href: "/dashboard/monitoring", segment: "monitoring", label: "Live Monitor", icon: Activity },
   { href: "/dashboard/sensor-history", segment: "sensor-history", label: "Histori Sensor", icon: History },
-  { href: "/dashboard/actuator-history", segment: "actuator-history", label: "Histori Aktuator", icon: History },
+  { href: "/dashboard/actuator-history", segment: "actuator-history", label: "History Pompa", icon: History },
 ];
 
 export function DashboardNav({ role, collapsed, onNavigate }: { role: UserRole; collapsed: boolean; onNavigate: () => void }) {
@@ -25,7 +25,7 @@ export function DashboardNav({ role, collapsed, onNavigate }: { role: UserRole; 
   });
 
   return (
-    <nav aria-label="Navigasi dashboard" className="grid gap-2">
+    <nav aria-label="Navigasi dashboard" className="agri-nav grid gap-1">
       {visibleItems.map(({ href, segment: itemSegment, label: defaultLabel, icon: Icon }) => {
         const label = role === "PETANI" && itemSegment === null ? "Lahan saya"
           : role === "PETANI" && itemSegment === "petani" ? "Profil saya" : defaultLabel;

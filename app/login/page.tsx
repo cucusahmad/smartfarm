@@ -12,11 +12,11 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   if (await currentUser()) redirect("/dashboard");
   const { error } = await searchParams;
 
-  return <main className="grid min-h-screen place-items-center farm-shell px-5 py-12">
+  return <main className="grid min-h-screen place-items-center farm-shell agri-admin agri-login px-5 py-12">
     <div className="w-full max-w-md">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-3"><Brand /><ThemeSelect /></div>
       <section className="farm-panel p-7 sm:p-9">
-        <h1 className="text-3xl font-bold tracking-tight">Masuk ke Smart Farm</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Masuk ke AgriConnect</h1>
         <p className="mt-2 leading-6 farm-text-muted">Gunakan akun Anda untuk membuka dashboard irigasi.</p>
         <form action="/api/auth/login" method="post" className="mt-7 grid gap-5">
           {error && <p role="alert" className="rounded-xl farm-alert p-3 text-sm">

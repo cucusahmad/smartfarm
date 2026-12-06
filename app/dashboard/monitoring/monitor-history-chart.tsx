@@ -1,5 +1,6 @@
 "use client";
 
+import { sensorMeasurementLabel } from "@/components/sensor-measurement-label";
 import { useEffect, useState, type ReactNode } from "react";
 import { SensorHistoryChart, type HistoryPoint } from "@/components/sensor-history-chart";
 import { measurementKeys } from "@/lib/sensor-logging-policy";
@@ -11,7 +12,7 @@ const inputClass = "min-h-9 rounded-lg border border-slate-300 bg-white px-2 tex
 export function MonitorHistoryChart({ sensor, children }: { sensor: Pump["sensors"][number]; children?: ReactNode }) {
   const keys = measurementKeys[sensor.type];
   const [period, setPeriod] = useState(children ? "realtime" : "");
-  const [key, setKey] = useState(keys[0]);
+  const [key, setKey] = useState(sensor.type === "WATER_LEVEL" ? "tinggi_air_cm" : keys[0]);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [result, setResult] = useState<{ url: string; points?: HistoryPoint[] }>();
@@ -53,7 +54,7 @@ export function MonitorHistoryChart({ sensor, children }: { sensor: Pump["sensor
         </label>
         {period && period !== "realtime" && <label className="grid gap-1 text-xs">Parameter
           <select className={inputClass} value={key} onChange={(event) => setKey(event.target.value)}>
-            {keys.map((value) => <option key={value}>{value}</option>)}
+            {keys.map((value) => <option key={value} value={value}>{sensorMeasurementLabel(value)}</option>)}
           </select>
         </label>}
         {period === "custom" && <>

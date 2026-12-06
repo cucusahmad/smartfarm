@@ -26,7 +26,7 @@ export default async function SensorHistoryPage({ searchParams }: {
         sensors: { select: { id: true, name: true, type: true }, orderBy: { name: "asc" } },
       } } },
     }),
-    db.sensorLoggingStatus.findUnique({ where: { id: 1 } }),
+    user.role === "SUPERADMIN" ? db.sensorLoggingStatus.findUnique({ where: { id: 1 } }) : null,
   ]);
   const sensors = fields.flatMap((field) => field.pumps.flatMap((pump) =>
     pump.sensors.map((sensor) => ({ ...sensor, fieldId: field.id }))));
@@ -38,7 +38,7 @@ export default async function SensorHistoryPage({ searchParams }: {
     : candidates[0];
   const now = new Date();
   const range = historyRange(params, now);
-  const key = sensor ? measurementKey(sensor.type, params.get("key")) : "";
+  const key = sensor ? measurementKey(sensor.type, params.get("key") ?? (sensor.type === "WATER_LEVEL" ? "tinggi_air_cm" : null)) : "";
   const before = new Date(params.get("before") ?? "");
   const pagedRange = range && before > range.start && before < range.end ? { ...range, end: before } : range;
   const result = sensor && range && pagedRange ? await Promise.all([
@@ -55,10 +55,10 @@ export default async function SensorHistoryPage({ searchParams }: {
   const exportQuery = new URLSearchParams({ ...filter, format: "csv" });
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="min-w-0 space-y-5">
       <header>
         <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Histori Sensor</h1>
-        <LoggingServiceStatus checkedAt={status?.checkedAt} errors={status?.errors} now={now} />
+        {user.role === "SUPERADMIN" && <LoggingServiceStatus checkedAt={status?.checkedAt} errors={status?.errors} now={now} />}
       </header>
       <SensorHistoryFilter key={JSON.stringify(filter)} fields={fields} sensors={sensors} initial={filter} />
       {!range && <p role="alert">Rentang tanggal dan waktu tidak valid.</p>}
@@ -71,10 +71,10 @@ export default async function SensorHistoryPage({ searchParams }: {
           </div>
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {([["Minimum", result[0].min], ["Maksimum", result[0].max], ["Rata-rata", result[0].average], ["Total pengukuran", result[0].total]] as const).map(([label, value]) =>
-              <div key={label}><dt className="farm-text-muted text-sm">{label}</dt><dd className="text-lg font-semibold">{value === null ? "—" : number.format(value)}</dd></div>)}
+              <div key={label} className="farm-inset farm-divider rounded-lg border p-3"><dt className="farm-text-muted text-sm">{label}</dt><dd className="text-lg font-semibold">{value === null ? "—" : number.format(value)}</dd></div>)}
           </dl>
           <SensorHistoryChart points={result[0].points} parameter={key} />
-          <SensorHistoryTable rows={result[1].slice(0, pageSize)} columns={measurementKeys[sensor.type]}
+          <SensorHistoryTable showDiagnostics={user.role === "SUPERADMIN"} rows={result[1].slice(0, pageSize)} columns={measurementKeys[sensor.type]}
             before={result[1].length > pageSize ? result[1][pageSize - 1].recordedAt.toISOString() : undefined} query={query.toString()} />
         </section>
       )}

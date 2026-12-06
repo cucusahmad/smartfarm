@@ -73,7 +73,7 @@ export default async function FieldsPage({
     : undefined;
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Manajemen lahan</h1>
         <Link href={kelola === "tambah" ? fieldsPath : `${fieldsPath}?kelola=tambah#tambah-lahan`} className="farm-button-primary inline-flex min-h-11 items-center rounded-xl px-4 text-sm font-bold">
@@ -98,8 +98,8 @@ export default async function FieldsPage({
         {fields.length === 0 ? (
           <p className="farm-panel farm-text-muted p-5">Belum ada lahan tersimpan.</p>
         ) : (
-          <div className="farm-panel overflow-x-auto">
-            <table aria-labelledby="field-list" className="w-full text-left text-sm">
+          <div className="agri-table-scroll" tabIndex={0} role="region" aria-labelledby="field-list">
+            <table aria-labelledby="field-list" className="agri-table">
               <thead>
                 <tr className="farm-divider farm-text-muted border-b">
                   <th scope="col" className="px-4 py-3">Lahan</th>
@@ -202,7 +202,9 @@ export default async function FieldsPage({
                         <summary className="cursor-pointer font-semibold wrap-anywhere">
                           {pump.name} · {pumpReadings?.get(pump.name)?.stale
                             ? "Status kedaluwarsa"
-                            : pumpReadings?.get(pump.name)?.status_pompa ?? "Status belum tersedia"}
+                            : pumpReadings?.get(pump.name)?.status_pompa
+                              ? "Laporan terakhir: " + pumpReadings.get(pump.name)?.status_pompa
+                              : "Status belum tersedia"}
                           {!pumpReadings?.get(pump.name)?.stale && pumpReadings?.get(pump.name)?.mode &&
                             ` · ${pumpReadings.get(pump.name)?.mode}`}
                         </summary>

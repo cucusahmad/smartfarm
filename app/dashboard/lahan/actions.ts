@@ -131,7 +131,7 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
 
     const ownedPumps = await tx.fieldPump.findMany({
       where: { field: { ownerId: field.ownerId }, id: id === null ? undefined : { not: id } },
-      select: { name: true },
+      select: { id: true, name: true, automatic: true },
     });
     if (ownedPumps.some((pump) => pump.name.trim().toLowerCase() === name.toLowerCase())) {
       return "Nama pompa sudah dipakai. Gunakan nama lain.";
@@ -146,7 +146,15 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
       }
       await tx.fieldPump.create({ data: { ...data, fieldId } });
     } else {
-      const result = await tx.fieldPump.updateMany({ where: { id, fieldId, field: fieldScope(user) }, data });
+      const current = ownedPumps.find((pump) => pump.id === id);
+      const result = await tx.fieldPump.updateMany({
+        where: { id, fieldId, field: fieldScope(user) },
+        data: {
+          ...data,
+          ...(current?.automatic !== data.automatic && { countdownStartedAt: null, offAt: null }),
+          ...(current?.name !== name && { runningSince: null, countdownStartedAt: null, offAt: null }),
+        },
+      });
       if (!result.count) return "Pompa tidak ditemukan.";
     }
     return "";
@@ -225,12 +233,25 @@ export async function updateFieldPump(id: number, change: { automatic?: boolean;
   const modeChange = typeof automatic === "boolean" && active === undefined;
   const statusChange = typeof active === "boolean" && automatic === undefined;
   if (!modeChange && !statusChange) return null;
-  const [pump] = await db.fieldPump.updateManyAndReturn({
-    where: { id, field: fieldScope(user), ...(statusChange ? { automatic: false } : {}) },
-    data: modeChange ? { automatic, active: false } : { active },
-    select: { id: true, automatic: true, active: true },
+  const pump = await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "FieldPump" WHERE id = ${id} FOR UPDATE`;
+    const where = { id, field: fieldScope(user), ...(statusChange ? { automatic: false } : {}) };
+    const current = await tx.fieldPump.findUnique({
+      where,
+      select: { id: true, active: true, automatic: true, runningSince: true },
+    });
+    if (!current) return null;
+    if (modeChange && current.automatic === automatic) return current;
+    const [updated] = await tx.fieldPump.updateManyAndReturn({
+      where,
+      data: modeChange
+        ? { automatic, active: !!current.runningSince, countdownStartedAt: null, offAt: null }
+        : { active, countdownStartedAt: null, offAt: null },
+      select: { id: true, automatic: true, active: true },
+    });
+    return updated;
   });
 
-  return pump ? { ...pump, savedAt: Date.now() } : null;
+  return pump ? { id: pump.id, automatic: pump.automatic, active: pump.active, savedAt: Date.now() } : null;
 }
 

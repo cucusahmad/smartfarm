@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Leaf } from "lucide-react";
+import Image from "next/image";
 import { Button } from "@/components/ui/button";
 
 export const navigation = [
@@ -12,7 +12,7 @@ export const navigation = [
 ] as const;
 
 export function LandingBrand() {
-  return <Link href="/" className="sf-brand"><span><Leaf size={20} aria-hidden="true" /></span>SmartFarm</Link>;
+  return <Link href="/" className="sf-brand"><Image src="/agriconnect.svg" width={36} height={36} alt="" />AgriConnect</Link>;
 }
 
 export function LandingLink({ href, children, tone = "primary" }: {

@@ -11,11 +11,12 @@ export function AccountDirectory({ accounts, edit, status, actorId }: { accounts
   const metrics = [
     { label: "Total akun", value: accounts.length, icon: Users, tone: styles.total },
     { label: "Poktan", value: accounts.filter(({ role }) => role === "POKTAN").length, icon: Sprout, tone: styles.poktan },
+    { label: "Petani", value: accounts.filter(({ role }) => role === "PETANI").length, icon: Users, tone: styles.poktan },
     { label: "Superadmin", value: accounts.filter(({ role }) => role === "SUPERADMIN").length, icon: Shield, tone: styles.admin },
   ];
 
   return (
-    <div className={`${styles.container} mx-auto grid max-w-7xl gap-5 sm:gap-6`}>
+    <div className={`${styles.container} grid min-w-0 gap-5 sm:gap-6`}>
       <header className={`${styles.card} ${styles.hero}`}>
         <div className="relative grid gap-2">
           <h1 className="text-3xl leading-tight font-bold tracking-tight sm:text-4xl">Manajemen Akun</h1>
@@ -25,7 +26,7 @@ export function AccountDirectory({ accounts, edit, status, actorId }: { accounts
         </div>
       </header>
 
-      <dl className="grid gap-2 min-[380px]:grid-cols-3 sm:gap-4">
+      <dl className="grid gap-2 grid-cols-2 lg:grid-cols-4 sm:gap-4">
         {metrics.map(({ label, value, icon: Icon, tone }) => (
           <div className={`${styles.card} flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 p-3 sm:p-4`} key={label}>
             <span className={`${styles.icon} ${tone}`}><Icon size={18} aria-hidden="true" /></span>

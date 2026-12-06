@@ -1,5 +1,6 @@
 "use client";
 
+import { sensorMeasurementLabel } from "@/components/sensor-measurement-label";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,7 +48,7 @@ export function SensorHistoryFilter({ fields, sensors, initial }: {
       <label className="grid gap-1">Parameter grafik
         <select className={style} name="key" value={keys.includes(key) ? key : keys[0] ?? ""} onChange={(event) => setKey(event.target.value)}>
           {!keys.length && <option value="">Tidak ada parameter</option>}
-          {keys.map((value) => <option key={value}>{value}</option>)}
+          {keys.map((value) => <option key={value} value={value}>{sensorMeasurementLabel(value)}</option>)}
         </select>
       </label>
       <Button className="farm-button-primary w-fit" type="submit">Terapkan filter</Button>

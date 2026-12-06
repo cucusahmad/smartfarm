@@ -18,8 +18,8 @@ export function Navbar() {
         <Sheet>
           <SheetTrigger className="sf-menu-button" aria-label="Buka navigasi"><Menu size={24} /></SheetTrigger>
           <SheetContent>
-            <SheetTitle className="sf-sheet-title">SmartFarm</SheetTitle>
-            <SheetDescription className="sr-only">Navigasi halaman dan akses akun SmartFarm.</SheetDescription>
+            <SheetTitle className="sf-sheet-title">AgriConnect</SheetTitle>
+            <SheetDescription className="sr-only">Navigasi halaman dan akses akun AgriConnect.</SheetDescription>
             <nav className="sf-sheet-links" aria-label="Navigasi seluler">
               {navigation.map(([label, href]) => <SheetClose key={href} asChild><a href={href}>{label}</a></SheetClose>)}
             </nav>

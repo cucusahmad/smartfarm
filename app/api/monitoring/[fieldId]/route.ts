@@ -51,7 +51,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ fiel
 
   const names = new Set(field.pumps.flatMap(waterSensorNames));
   const searchParams = new URL(request.url).searchParams;
-  if (searchParams.get("live") === "1") return liveResponse(request.signal, names, field.pumps);
+  if (searchParams.get("live") === "1") return liveResponse(request.signal, names, field.pumps, () =>
+    db.fieldPump.findMany({
+      where: { fieldId: id, field: fieldScope(user), id: { in: field.pumps.map((pump) => pump.id) } },
+      select: { id: true, automatic: true, runningSince: true, offAt: true },
+    }),
+  );
 
   const includeStatus = searchParams.get("status") === "1";
   const snapshot = (readings: unknown[] | null) =>
@@ -76,7 +81,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ fiel
   }
 }
 
-function liveResponse(signal: AbortSignal, sensorNames: Set<string>, pumps: RegisteredPump[]) {
+function liveResponse(
+  signal: AbortSignal,
+  sensorNames: Set<string>,
+  pumps: RegisteredPump[],
+  readRuntime: () => Promise<{ id: number; automatic: boolean; runningSince: Date | null; offAt: Date | null }[]>,
+) {
   const pumpSensors = new Map<string, Set<string>>();
   const otherSensorNames = new Set(pumps.flatMap(({ sensors }) => sensors
     .filter(({ name, type }) => type !== "WATER_LEVEL" && name !== "esp32_01" && firebaseDeviceKey(name))
@@ -109,6 +119,27 @@ function liveResponse(signal: AbortSignal, sensorNames: Set<string>, pumps: Regi
       const expiry = setTimeout(close, 55_000);
       const initialTimeout = setTimeout(close, 10_000);
       const heartbeat = setInterval(() => send(": keepalive\n\n"), 15_000);
+      let runtimeTimer: ReturnType<typeof setTimeout> | undefined;
+      let previousRuntime: string | undefined;
+
+      async function publishRuntime() {
+        try {
+          const runtime = await readRuntime();
+          if (closed) return;
+          const payload = JSON.stringify(runtime);
+          if (payload !== previousRuntime) {
+            send(`event: pump-runtime\ndata: ${payload}\n\n`);
+            previousRuntime = payload;
+          }
+        } catch {
+          if (!closed && previousRuntime !== "[]") {
+            send("event: pump-runtime\ndata: []\n\n");
+            previousRuntime = "[]";
+          }
+        } finally {
+          if (!closed) runtimeTimer = setTimeout(publishRuntime, 5000);
+        }
+      }
 
       dispose = () => {
         if (closed) return;
@@ -116,6 +147,7 @@ function liveResponse(signal: AbortSignal, sensorNames: Set<string>, pumps: Regi
         clearTimeout(expiry);
         clearTimeout(initialTimeout);
         clearInterval(heartbeat);
+        clearTimeout(runtimeTimer);
         signal.removeEventListener("abort", close);
         for (const unsubscribe of detach) unsubscribe();
       };
@@ -125,6 +157,7 @@ function liveResponse(signal: AbortSignal, sensorNames: Set<string>, pumps: Regi
       }
       signal.addEventListener("abort", close, { once: true });
       send(`retry: 1500\nevent: devices\ndata: ${JSON.stringify(pumps)}\n\n`);
+      void publishRuntime();
 
       const publish = () => {
         if (closed || pending.size) return;
@@ -136,7 +169,7 @@ function liveResponse(signal: AbortSignal, sensorNames: Set<string>, pumps: Regi
       };
       const updateSensorNode = (name: string, value: unknown) => {
         const payload = value as { nama_sensor?: unknown } | null;
-        const node = payload?.nama_sensor === name ? readNodeTelemetry(value) : undefined;
+        const node = payload && (payload.nama_sensor === undefined || payload.nama_sensor === name) ? readNodeTelemetry(value) : undefined;
         if (node) sensorNodes.set(name, node);
         else sensorNodes.delete(name);
       };

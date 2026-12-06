@@ -7,7 +7,7 @@ const steps = [
   { icon: Cpu, title: "IoT Device", text: "ESP32 mengirim hasil pembacaan melalui jaringan nirkabel." },
   { icon: Cloud, title: "Cloud Database", text: "Firebase menerima data agar dapat ditampilkan di dashboard." },
   { icon: Settings2, title: "Automation Engine", text: "Sistem mengevaluasi batas ketinggian air sesuai konfigurasi." },
-  { icon: Power, title: "Water Pump", text: "Integrasi pengendali pompa fisik masih dalam pengembangan." },
+  { icon: Power, title: "Water Pump", text: "Pengguna dapat memilih mode otomatis atau manual dan memantau status pompa." },
 ];
 
 export function Irrigation() {

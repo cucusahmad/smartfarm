@@ -7,7 +7,7 @@ export const maxInterval = 31_536_000;
 export const maxRetention = 36_500;
 
 export const measurementKeys = {
-  WATER_LEVEL: ["level_persen", "tinggi_air_cm", "jarak_cm"],
+  WATER_LEVEL: ["tinggi_air_cm", "jarak_cm"],
   WATER_FLOW: ["debit_l_min", "flow_rate", "flow_l_min"],
   SOIL_MOISTURE: ["kelembapan_tanah", "soil_moisture", "moisture_percent"],
   SOIL_PH: ["ph_tanah", "ph"],
@@ -71,7 +71,7 @@ export function validReading(payload: unknown, type: keyof typeof measurementKey
   if (!hasMeasurement) return null;
   if (type === "WATER_LEVEL" && measurementKeys.WATER_LEVEL.some((key) => {
     const value = data[key];
-    return typeof value !== "number" || !Number.isFinite(value) || value < 0 || (key === "level_persen" && value > 100);
+    return typeof value !== "number" || !Number.isFinite(value) || value < 0;
   })) return null;
   return new Date(time);
 }

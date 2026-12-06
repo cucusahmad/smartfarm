@@ -16,7 +16,7 @@ export function Solutions() {
   return <section id="solusi" className="sf-section sf-tinted">
     <div className="sf-container">
       <SectionHeading label="Solusi pertanian" title="Satu sistem, beragam kebutuhan lahan.">
-        Potensi penerapan SmartFarm untuk pemantauan air dan pengelolaan perangkat pertanian.
+        Potensi penerapan AgriConnect untuk pemantauan air dan pengelolaan perangkat pertanian.
       </SectionHeading>
       <div className="sf-solutions">{solutions.map(([image, title, text]) =>
         <article key={image}>

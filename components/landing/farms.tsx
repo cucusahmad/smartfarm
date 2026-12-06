@@ -13,7 +13,7 @@ export function Farms() {
         Kelompokkan sensor dan pompa berdasarkan lahan. Setiap perangkat memiliki tempat yang jelas sehingga lebih mudah menemukan pembacaan dan pengaturan yang Anda perlukan.
       </SectionHeading>
       <div className="sf-tree">
-        <div className="sf-tree-root"><Layers3 size={20} aria-hidden="true" />SmartFarm Platform<span className="sf-demo">Contoh</span></div>
+        <div className="sf-tree-root"><Layers3 size={20} aria-hidden="true" />AgriConnect Platform<span className="sf-demo">Contoh</span></div>
         <ul className="sf-tree-branches">{farms.map(({ name, sensors, pumps }) => <li key={name}>
           <h3><MapPin size={16} aria-hidden="true" />{name}</h3>
           <ul>{sensors.map((sensor) => <li key={sensor}><Radio size={15} aria-hidden="true" />{sensor}</li>)}

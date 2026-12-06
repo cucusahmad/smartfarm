@@ -5,10 +5,28 @@ import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ServerValue, type Database } from "firebase-admin/database";
 import pg from "pg";
-import { readPump } from "../lib/monitoring.ts";
+import { isSensorOnline, readPump, readWater } from "../lib/monitoring.ts";
+import { resolvePumpRuntime } from "../lib/pump-runtime.ts";
 import { due, firebasePath, loggingSettings, validReading } from "../lib/sensor-logging-policy.ts";
 
-const water = { level_persen: 34, tinggi_air_cm: 16, jarak_cm: 12, metadata: { unit: "cm" } };
+const water = { tinggi_air_cm: 16, jarak_cm: 12, metadata: { unit: "cm" } };
+
+test("status sensor dan batas durasi AUTO", () => {
+  const now = new Date("2026-12-06T00:30:00Z");
+  const ms = now.getTime();
+  assert.equal(isSensorOnline(ms - 30 * 60_000 + 1, ms), true);
+  assert.equal(isSensorOnline(ms - 30 * 60_000, ms), false);
+  assert.equal(isSensorOnline(ms / 1000 - 1, ms), true);
+  const control = { automatic: true, active: false, countdownStartedAt: null, offAt: null };
+  const short = resolvePumpRuntime({ ...control, runningSince: new Date(ms - 5 * 60_000 + 1) }, false, now);
+  const long = resolvePumpRuntime({ ...control, runningSince: new Date(ms - 5 * 60_000) }, false, now);
+  assert.equal(short.offAt?.getTime(), ms + 10 * 60_000);
+  assert.equal(long.offAt?.getTime(), ms + 5 * 60_000);
+  assert.deepEqual(resolvePumpRuntime({ ...control, ...short }, false, new Date(ms + 5 * 60_000)), short);
+  assert.equal(resolvePumpRuntime({ ...control, ...short }, false, short.offAt!).runningSince, null);
+  assert.equal(resolvePumpRuntime({ ...control, ...short }, true, short.offAt!).offAt, null);
+  assert.equal(resolvePumpRuntime({ ...control, ...short, automatic: false }, true, now).runningSince, null);
+});
 
 test("validasi interval, retensi, path, dan pembacaan Firebase", () => {
   const now = Date.now();
@@ -16,6 +34,15 @@ test("validasi interval, retensi, path, dan pembacaan Firebase", () => {
   assert.equal(due(new Date(now - 5000), 5, now), true);
   assert.equal(validReading({ ...water, updated_at: now }, "WATER_LEVEL", now)?.getTime(), now);
   assert.ok(validReading({ ...water, updated_at: Math.floor(now / 1000) }, "WATER_LEVEL", now));
+  const air01 = readWater("air01", {
+    nama_sensor: "air01", jarak_cm: 37.6, tinggi_air_cm: 12.4, tinggi_tangki_cm: 50,
+    batas_unit: "cm", batas_on: 5, batas_off: 10, status: "PENUH", status_pompa: "OFF",
+    uptime_ms: 1056821, updated_at: now,
+  });
+  assert.equal(air01?.tinggi_air_cm, 12.4);
+  assert.equal(air01?.batas_on, 5);
+  assert.equal(air01?.batas_off, 10);
+  assert.equal(air01?.status_pompa, "OFF");
   for (const bad of [{}, { updated_at: now - 120_000 }, { updated_at: now + 5001 }, { updated_at: now, online: false }, { updated_at: now, jarak_cm: -1 }]) {
     assert.equal(validReading({ ...water, ...bad }, "WATER_LEVEL", now), null);
   }
@@ -104,19 +131,19 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     const nodes = new Map<string, unknown>([
       [pumpPath, { batas_on: 25, batas_off: 75, obsolete: true }],
       [relayPath, reading("ON", { updated_at: firstRelayAt })],
-      [firstSensorPath, reading("off", { level_persen: 37 })],
-      [secondSensorPath, reading("on", { level_persen: 21 })],
+      [firstSensorPath, reading("off", { tinggi_air_cm: 37, batas_on: 5, batas_off: 10, batas_unit: "cm" })],
+      [secondSensorPath, reading("on", { tinggi_air_cm: 21, batas_on: 5, batas_off: 10, batas_unit: "cm" })],
       [foreignPath, reading("on")],
     ]);
     const writes: string[] = [];
     const reads: string[] = [];
-    let onPumpRead: (() => Promise<unknown>) | undefined;
+    let onSensorRead: (() => Promise<unknown>) | undefined;
     const firebase = {
       ref(path: string) {
         return {
           async get() {
             reads.push(path);
-            if (path === pumpPath && onPumpRead) await onPumpRead();
+            if (path === firstSensorPath && onSensorRead) await onSensorRead();
             return { val: () => nodes.get(path) ?? null };
           },
           async set(payload: Record<string, unknown>) {
@@ -134,7 +161,7 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     const flowMeasuredAt = new Date(firstRelayAt - 1000);
     await db.sensorLog.create({ data: { sensorId: flow.id, recordedAt: flowMeasuredAt, data: { debit_l_min: 23.5 } } });
     await sync();
-    assert.deepEqual(reads.sort(), [firstSensorPath, secondSensorPath, pumpPath, relayPath].sort());
+    assert.deepEqual(reads.sort(), [firstSensorPath, secondSensorPath, relayPath].sort());
     const initial = await db.actuatorHistory.findFirstOrThrow({ where: { pumpId: 1 } });
     assert.equal(initial.status, "ON");
     assert.equal(initial.initial, true);
@@ -149,11 +176,11 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.deepEqual(firstPayload, {
       nama_pompa: "Pompa", status_pompa: "ON", jumlah_sensor: 2, sensor_on: 1, sensor_off: 1,
       mode: "AUTO", kondisi: "NORMAL", status_sensor: { Lama: "OFF", Kedua: "ON" },
-      level_minimum: 21, level_maksimum: 37, batas_on: 25, batas_off: 75, updated_at: ServerValue.TIMESTAMP,
+      level_minimum: 21, level_maksimum: 37, level_unit: "cm", batas_on: 5, batas_off: 10, batas_unit: "cm", updated_at: ServerValue.TIMESTAMP,
     });
     assert.equal(readPump("Pompa", payload(), new Set(["Lama", "Kedua"]))?.status_pompa, "ON");
 
-    nodes.set(firstSensorPath, reading("ON"));
+    nodes.set(firstSensorPath, reading("ON", { updated_at: Date.now() - 29 * 60_000 }));
     await sync();
     assert.equal(payload().status_pompa, "ON");
     assert.equal(payload().sensor_on, 2);
@@ -173,8 +200,21 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     nodes.set(firstSensorPath, reading("OFF"));
     nodes.set(secondSensorPath, reading("OFF"));
     await sync();
-    assert.equal(payload().status_pompa, "OFF");
+    assert.equal(payload().status_pompa, "ON");
     assert.equal(payload().sensor_off, 2);
+    assert.equal(payload().updated_at, ServerValue.TIMESTAMP);
+    const countdown = await db.fieldPump.findUniqueOrThrow({ where: { id: pumpId } });
+    assert.equal(countdown.offAt!.getTime() - countdown.countdownStartedAt!.getTime(), 10 * 60_000);
+    await sync();
+    assert.deepEqual((await db.fieldPump.findUniqueOrThrow({ where: { id: pumpId } })).offAt, countdown.offAt);
+    nodes.set(secondSensorPath, reading("ON"));
+    await sync();
+    assert.equal((await db.fieldPump.findUniqueOrThrow({ where: { id: pumpId } })).offAt, null);
+    nodes.set(secondSensorPath, reading("OFF"));
+    await sync();
+    await db.fieldPump.update({ where: { id: pumpId }, data: { offAt: new Date(Date.now() - 1) } });
+    await sync();
+    assert.equal(payload().status_pompa, "OFF");
     assert.equal(payload(otherPath).status_pompa, "ON");
     assert.equal(await db.actuatorHistory.count({ where: { pumpId } }), 1);
     nodes.set(relayPath, reading("OFF", { updated_at: Date.now() }));
@@ -188,39 +228,47 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     nodes.set(firstSensorPath, reading("ON"));
     for (const invalid of [
       null, reading("invalid"), reading("OFF", { sensor_valid: false }),
-      reading("ON", { updated_at: Date.now() - 4000 }),
+      reading("ON", { updated_at: Date.now() - 30 * 60_000 }),
     ]) {
       nodes.set(secondSensorPath, invalid);
       await sync();
-      assert.equal(payload().status_pompa, "OFF");
-      assert.equal(payload().kondisi, "FAIL_SAFE");
+      assert.equal(payload().status_pompa, "ON");
+      assert.equal(payload().kondisi, "NORMAL");
       assert.equal(payload().sensor_on, 1);
       assert.equal(payload(otherPath).status_pompa, "ON");
     }
 
-    nodes.set(firstSensorPath, reading("OFF", { level_persen: 91 }));
-    nodes.set(secondSensorPath, reading("OFF", { level_persen: 85 }));
-    onPumpRead = () => db.fieldPump.update({ where: { id: pumpId }, data: { automatic: false, active: true } });
+    nodes.set(firstSensorPath, reading("OFF", { tinggi_air_cm: 91, batas_on: 5, batas_off: 10, batas_unit: "cm" }));
+    nodes.set(secondSensorPath, reading("OFF", { tinggi_air_cm: 85, batas_on: 6, batas_off: 12, batas_unit: "cm" }));
+    onSensorRead = () => db.fieldPump.update({ where: { id: pumpId }, data: { automatic: false, active: true } });
     reads.length = 0;
     await sync();
-    onPumpRead = undefined;
+    onSensorRead = undefined;
     assert.deepEqual(Object.keys(payload()).sort(), Object.keys({ uptime_ms, ...firstPayload }).sort());
     assert.deepEqual({ ...payload(), uptime_ms }, {
       ...firstPayload, uptime_ms, mode: "MANUAL", status_pompa: "ON",
       sensor_on: 0, sensor_off: 2, status_sensor: { Lama: "OFF", Kedua: "OFF" },
-      level_minimum: 85, level_maksimum: 91,
+      level_minimum: 85, level_maksimum: 91, batas_on: null, batas_off: null, batas_unit: null,
     });
-    assert.ok([firstSensorPath, secondSensorPath, pumpPath].every((path) => reads.includes(path)));
+    assert.ok([firstSensorPath, secondSensorPath].every((path) => reads.includes(path)));
     nodes.set(secondSensorPath, null);
     await sync();
     assert.equal(payload().status_pompa, "ON");
     assert.equal(payload().kondisi, "NORMAL");
+    const manualOnAt = Date.now();
+    nodes.set(relayPath, reading("ON", { updated_at: manualOnAt }));
+    await sync();
+    await sync();
+    assert.equal(await db.actuatorHistory.count({ where: { pumpId } }), 3);
     nodes.set(firstSensorPath, reading("ON"));
     nodes.set(secondSensorPath, reading("ON"));
     await db.fieldPump.update({ where: { id: pumpId }, data: { active: false } });
     await sync();
     assert.equal(payload().mode, "MANUAL");
     assert.equal(payload().status_pompa, "OFF");
+    nodes.set(relayPath, reading("OFF", { updated_at: Math.max(Date.now(), manualOnAt + 1) }));
+    await sync();
+    assert.equal(await db.actuatorHistory.count({ where: { pumpId } }), 4);
     await db.fieldPump.update({ where: { id: pumpId }, data: { automatic: true } });
     await sync();
     assert.equal(payload().mode, "AUTO");
@@ -228,7 +276,7 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     nodes.set(secondSensorPath, null);
     await sync();
     assert.equal(payload().mode, "AUTO");
-    assert.equal(payload().kondisi, "FAIL_SAFE");
+    assert.equal(payload().kondisi, "NORMAL");
 
     await db.pumpSensor.update({ where: { id: second.id }, data: { pumpId: otherId } });
     await db.pumpSensor.update({ where: { id: foreign.id }, data: { pumpId } });
@@ -321,14 +369,14 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.equal(subscriptions.size, 0);
 
     const range = historyRange(new URLSearchParams())!;
-    const summary = await sensorHistorySummary(1, fast.id, range, "level_persen");
+    const summary = await sensorHistorySummary(1, fast.id, range, "tinggi_air_cm");
     assert.equal(summary.total, 2);
-    assert.equal(summary.min, 34);
-    assert.equal(summary.max, 34);
-    assert.equal(summary.average, 34);
+    assert.equal(summary.min, 16);
+    assert.equal(summary.max, 16);
+    assert.equal(summary.average, 16);
     assert.equal(summary.points.length, 1);
     assert.equal(await ownedSensor(2, fast.id), null);
-    assert.equal((await sensorHistorySummary(2, fast.id, range, "level_persen")).total, 0);
+    assert.equal((await sensorHistorySummary(2, fast.id, range, "tinggi_air_cm")).total, 0);
 
     assert.equal((await db.user.findUniqueOrThrow({ where: { username: "admin" } })).role, "SUPERADMIN");
     const { hashPassword, verifyPassword } = await import("../lib/password.ts");
@@ -354,9 +402,9 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.equal((await ownedSensor({ farmerId: farmer.id }, fast.id))?.id, fast.id);
     assert.equal(await ownedSensor({ farmerId: noLogin.id }, fast.id), null);
     assert.equal(await ownedSensor({ ownerId: group.userId! }, fast.id), null);
-    assert.equal((await sensorHistorySummary({}, fast.id, range, "level_persen")).total, 2);
-    assert.equal((await sensorHistorySummary({ farmerId: farmer.id }, fast.id, range, "level_persen")).total, 2);
-    assert.equal((await sensorHistorySummary({ farmerId: noLogin.id }, fast.id, range, "level_persen")).total, 0);
+    assert.equal((await sensorHistorySummary({}, fast.id, range, "tinggi_air_cm")).total, 2);
+    assert.equal((await sensorHistorySummary({ farmerId: farmer.id }, fast.id, range, "tinggi_air_cm")).total, 2);
+    assert.equal((await sensorHistorySummary({ farmerId: noLogin.id }, fast.id, range, "tinggi_air_cm")).total, 0);
     assert.equal(await db.sensorLog.count({ where: historyWhere({ farmerId: noLogin.id }, fast.id, range) }), 0);
 
     const now = new Date();

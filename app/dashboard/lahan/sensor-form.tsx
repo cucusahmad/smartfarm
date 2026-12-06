@@ -51,7 +51,7 @@ export function SensorForm({ pumpId, sensor }: { pumpId: number; sensor?: Sensor
           {pending ? "Menyimpan…" : "Simpan sensor"}
         </Button>
       </fieldset>
-      {error && <p role="alert" className="farm-text-error mt-3 text-sm">{error}</p>}
+      {error && <p role="alert" className="farm-text-error mt-3 text-sm">{error.includes("Firebase") ? "Periksa lokasi pembacaan, interval penyimpanan, dan retensi." : error}</p>}
     </form>
   );
 }

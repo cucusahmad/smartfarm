@@ -11,8 +11,8 @@ const capabilities = [
 export function Overview() {
   return <section id="platform" className="sf-section sf-overview">
     <div className="sf-container">
-      <SectionHeading label="Platform SmartFarm" title="Satu Platform, Seluruh Ekosistem Pertanian.">
-        SmartFarm menghubungkan lahan, sensor, pompa, dan pengguna. Data dari perangkat lapangan masuk ke dashboard agar Anda bisa memantau air dan mengelola pengairan dari satu tempat.
+      <SectionHeading label="Platform AgriConnect" title="Satu Platform, Seluruh Ekosistem Pertanian.">
+        AgriConnect menghubungkan lahan, sensor, pompa, dan pengguna. Data dari perangkat lapangan masuk ke dashboard agar Anda bisa memantau air dan mengelola pengairan dari satu tempat.
       </SectionHeading>
       <div className="sf-capabilities">{capabilities.map(({ icon: Icon, title, text }) =>
         <article key={title}><span className="sf-icon"><Icon size={22} aria-hidden="true" /></span><h3>{title}</h3><p>{text}</p></article>

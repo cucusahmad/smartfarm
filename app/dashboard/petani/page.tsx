@@ -68,7 +68,7 @@ export default async function FarmersPage({ searchParams }: {
   const eligibleGroups = fromField ? groups.filter((group) => group.userId !== null) : groups;
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-5">
+    <div className="grid min-w-0 grid-cols-1 gap-5">
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Manajemen Petani</h1>
       {status === "deleted" && <p role="status" className="farm-text-accent">Profil petani dihapus.</p>}
       {status === "saved" && <p role="status" className="farm-text-accent">Profil petani disimpan.</p>}
@@ -82,26 +82,44 @@ export default async function FarmersPage({ searchParams }: {
         ) : <FarmerForm key={selected?.id ?? "new"} farmer={selected ?? undefined} groups={user.role === "SUPERADMIN" ? eligibleGroups : undefined}
           accounts={accounts} accountRequired={accountRequired} fromField={fromField} />}
       </section>
-      <section aria-labelledby="farmer-list">
+      <section aria-labelledby="farmer-list" className="min-w-0">
         <h2 id="farmer-list" className="mb-3 text-xl font-bold">Daftar petani</h2>
         {!farmers.length ? <p className="farm-panel farm-text-muted p-4">Belum ada petani terdaftar.</p> : (
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {farmers.map((farmer) => (
-              <li className="farm-panel grid min-w-0 gap-2 p-4" key={farmer.id}>
-                <h3 className="font-bold wrap-anywhere">{farmer.namaPetani}</h3>
-                <p className="farm-text-muted text-sm">{farmer.poktan.namaPoktan} · {farmer.statusAktif ? "Aktif" : "Tidak aktif"}</p>
-                {farmer.noHp && <p className="farm-text-muted text-sm">{farmer.noHp}</p>}
-                {farmer.alamat && <p className="farm-text-muted text-sm wrap-anywhere">{farmer.alamat}</p>}
-                <p className="farm-text-muted text-sm wrap-anywhere">{farmer.user ? `Login ${farmer.user.username}${farmer.user.deletedAt ? " (dihapus)" : ""}` : "Belum memiliki akun login"}</p>
-                <div className="flex flex-wrap items-start gap-2">
+          <div className="agri-table-scroll" tabIndex={0} role="region" aria-labelledby="farmer-list">
+          <table className="agri-table" aria-labelledby="farmer-list">
+            <thead>
+              <tr>
+                <th scope="col">No.</th>
+                <th scope="col">Nama petani</th>
+                <th scope="col">Kelompok tani</th>
+                <th scope="col">Nomor HP</th>
+                <th scope="col">Alamat</th>
+                <th scope="col">Akun login</th>
+                <th scope="col">Status</th>
+                <th scope="col">Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {farmers.map((farmer, index) => (
+              <tr key={farmer.id}>
+                <td>{index + 1}</td>
+                <th scope="row"><span className="agri-person"><span className="agri-avatar" aria-hidden="true">{farmer.namaPetani.trim().split(/\s+/).slice(0, 2).map((name) => name[0]?.toUpperCase()).join("")}</span>{farmer.namaPetani}</span></th>
+                <td>{farmer.poktan.namaPoktan}</td>
+                <td>{farmer.noHp || "—"}</td>
+                <td className="agri-address">{farmer.alamat || "—"}</td>
+                <td>{farmer.user ? <>{farmer.user.username}{farmer.user.deletedAt && <small> Dihapus</small>}</> : "Belum ditautkan"}</td>
+                <td><span className="agri-badge" data-active={farmer.statusAktif}>{farmer.statusAktif ? "Aktif" : "Tidak aktif"}</span></td>
+                <td><div className="flex flex-wrap items-start gap-2">
                   <Link href={`${path}?edit=${farmer.id}#form-petani`} aria-label={`Ubah profil ${farmer.namaPetani}`}
                     className="farm-button-secondary inline-flex min-h-11 items-center justify-center rounded-xl border px-3 text-sm font-semibold sm:justify-self-start">Ubah profil</Link>
                   {user.role === "SUPERADMIN" && <DeleteForm remove={deleteFarmer.bind(null, farmer.id)} label="Hapus petani"
                     confirmation={`Hapus profil ${farmer.namaPetani}? Lahan akan dilepas dari profil ini.`} />}
-                </div>
-              </li>
+                </div></td>
+              </tr>
             ))}
-          </ul>
+            </tbody>
+          </table>
+        </div>
         )}
       </section>
     </div>

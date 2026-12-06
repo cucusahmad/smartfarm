@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { GeistSans } from "geist/font/sans";
 import { Navbar } from "@/components/landing/navbar";
 import { Hero } from "@/components/landing/hero";
 import { Overview } from "@/components/landing/overview";
@@ -15,20 +14,20 @@ import { FinalCta } from "@/components/landing/final-cta";
 import { Footer } from "@/components/landing/footer";
 import "./landing.css";
 
-const title = "SmartFarm | Smart Water. Smarter Farming.";
+const title = "AgriConnect | Pertanian Cerdas, Terhubung, dan Efisien.";
 const description = "Pantau ketinggian air, kelola sensor dan pompa, serta atur irigasi banyak lahan dalam satu platform pertanian berbasis IoT.";
 
 export const metadata: Metadata = {
   metadataBase: process.env.NEXT_PUBLIC_SITE_URL ? new URL(process.env.NEXT_PUBLIC_SITE_URL) : undefined,
   title,
   description,
-  openGraph: { title, description, siteName: "SmartFarm", locale: "id_ID", type: "website" },
+  openGraph: { title, description, siteName: "AgriConnect", locale: "id_ID", type: "website" },
   twitter: { card: "summary_large_image", title, description },
 };
 
 export default function Home() {
   return (
-    <div className={`sf-site ${GeistSans.className}`}>
+    <div className="sf-site">
       <a className="sf-skip" href="#beranda">Lewati ke konten</a>
       <Navbar />
       <main id="beranda" tabIndex={-1}>

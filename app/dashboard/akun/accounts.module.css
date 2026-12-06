@@ -15,16 +15,7 @@
   flex-wrap: wrap;
   gap: 1rem 1.5rem;
   padding: clamp(1.25rem, 3vw, 2rem);
-  background: linear-gradient(110deg, var(--farm-panel-start) 20%, light-dark(#e3f4e9, #143b39));
-}
-
-.hero::before {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: repeating-radial-gradient(circle at 100% 12%, transparent 0 25px, light-dark(#47906a16, #91daba16) 26px 27px);
-  mask-image: linear-gradient(90deg, transparent 40%, black);
-  content: "";
+  background: var(--farm-panel-start);
 }
 
 .container {
@@ -39,7 +30,7 @@
 
 @container (min-width: 56rem) {
   .workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    grid-template-columns: minmax(16rem, .75fr) minmax(0, 1.85fr);
     gap: 1.5rem;
   }
 }
@@ -84,21 +75,6 @@
 .admin {
   background: light-dark(#ebf0f9, #24354b);
   color: light-dark(#364e76, #bdd1f4);
-}
-
-.row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 0.625rem;
-  padding: 0.75rem;
-  border: 1px solid var(--farm-divider);
-  border-radius: 0.875rem;
-  background: var(--farm-panel-end);
-}
-
-.selected {
-  border-color: var(--farm-accent);
 }
 
 .secondary, .edit {

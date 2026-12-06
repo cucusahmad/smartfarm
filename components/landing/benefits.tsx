@@ -14,7 +14,7 @@ const benefits = [
 export function Benefits() {
   return <section className="sf-section sf-benefits">
     <div className="sf-container sf-split">
-      <SectionHeading label="Manfaat SmartFarm" title="Lebih Efisien, Lebih Produktif, Lebih Berkelanjutan." />
+      <SectionHeading label="Manfaat AgriConnect" title="Lebih Efisien, Lebih Produktif, Lebih Berkelanjutan." />
       <ul>{benefits.map(([title, text]) => <li key={title}><span className="sf-icon"><Check size={16} aria-hidden="true" /></span><div><h3>{title}</h3><p>{text}</p></div></li>)}</ul>
     </div>
   </section>;

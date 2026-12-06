@@ -28,12 +28,12 @@ export function SensorLoggingSettings({ sensor }: { sensor?: LoggingValues }) {
   const daily = enabled && active && selectedSeconds >= 5 && selectedSeconds <= maxInterval ? 86_400 / selectedSeconds : 0;
   return (
     <fieldset className="farm-divider grid gap-3 rounded-xl border p-4 text-sm">
-      <legend className="px-1 font-bold">Pengaturan logging sensor</legend>
+      <legend className="px-1 font-bold">Penyimpanan riwayat sensor</legend>
       <label className="flex items-center gap-2"><input type="checkbox" name="sensorActive" checked={active} onChange={(event) => setActive(event.target.checked)} /> Sensor aktif</label>
-      <label className="flex items-center gap-2"><input type="checkbox" name="loggingEnabled" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> Aktifkan logging</label>
-      <label className="grid gap-2">Firebase path
+      <label className="flex items-center gap-2"><input type="checkbox" name="loggingEnabled" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> Simpan riwayat sensor</label>
+      <label className="grid gap-2">Lokasi pembacaan sensor
         <Input className="farm-input" name="firebasePath" maxLength={1024} defaultValue={sensor?.firebasePath} placeholder="/monitoring_air/air01" />
-        <span className="farm-text-muted text-xs">Logging dimulai setelah path diisi dan diberi akses oleh operator.</span>
+        <span className="farm-text-muted text-xs">Riwayat mulai dicatat setelah lokasi diisi dan operator memberikan akses.</span>
       </label>
       <label className="grid gap-2">Interval penyimpanan
         <select name="interval" className={selectClass} value={interval} onChange={(event) => setIntervalOption(event.target.value)}>
@@ -54,7 +54,7 @@ export function SensorLoggingSettings({ sensor }: { sensor?: LoggingValues }) {
       {retention === "custom" && <label className="grid gap-2">Retensi dalam hari
         <Input className="farm-input" type="number" name="customRetention" min={1} max={maxRetention} required defaultValue={days ?? 365} />
       </label>}
-      <p className="farm-text-muted">Estimasi {formatter.format(daily)} record per hari dan {formatter.format(daily * 365)} per tahun.</p>
+      <p className="farm-text-muted">Estimasi {formatter.format(daily)} pengukuran per hari dan {formatter.format(daily * 365)} per tahun.</p>
       <p>Terakhir disimpan {sensor?.lastLoggedAt ? sensor.lastLoggedAt.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }) + " WIB" : "—"}</p>
     </fieldset>
   );

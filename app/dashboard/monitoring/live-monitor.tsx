@@ -7,9 +7,12 @@ import { sensorTypes } from "../lahan/sensor-types";
 import { updateFieldPump } from "../lahan/actions";
 import { Button } from "@/components/ui/button";
 import type { NodeTelemetry, PumpReading, WaterReading } from "@/lib/monitoring";
-import { GeistSans } from "geist/font/sans";
-import { isOnline, latestReadings, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
-import { LiveMonitorHeader, MonitorSummary, PumpMonitorCard, WaterSensorCard } from "./monitor-components";
+import { isSensorOnline } from "@/lib/monitoring";
+import { PumpTiming, type LivePumpRuntime } from "./pump-timing";
+import { PumpIllustration } from "@/components/pump-illustration";
+import { useNetworkOnline } from "@/components/use-network-online";
+import { formatUpdatedAt, isOnline, latestReadings, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
+import { LiveMonitorHeader, MonitorSummary, PumpMonitorCard, WaterSensorCard, WaterTankGauge } from "./monitor-components";
 
 const timeFormat = new Intl.DateTimeFormat("id-ID", { timeStyle: "medium", timeZone: "Asia/Jakarta" });
 const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
@@ -48,10 +51,10 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !dashboard) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [open]);
+  }, [open, dashboard]);
 
   const initialPumpsRef = useRef(initialPumps);
   useEffect(() => { initialPumpsRef.current = initialPumps; }, [initialPumps]);
@@ -61,10 +64,17 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
   const [pumpNodes, setPumpNodes] = useState(new Map<string, NodeTelemetry>());
   const [history, setHistory] = useState(new Map<string, Reading[]>());
   const [pumpReadings, setPumpReadings] = useState(new Map<string, PumpReading>());
-  const [connection, setConnection] = useState<Connection>("loading");
+  const [runtime, setRuntime] = useState<LivePumpRuntime[]>([]);
+  const networkOnline = useNetworkOnline();
+  const [streamConnection, setConnection] = useState<Connection>("loading");
+
+  const connection = networkOnline ? streamConnection : "error";
+  const connectionMessage = networkOnline ? "Data terbaru belum tersedia. Mencoba menyambung kembali…" : "Koneksi internet tidak tersedia.";
 
   useEffect(() => {
+    if (!networkOnline) return;
     const events = new EventSource("/api/monitoring/" + fieldId + "?live=1");
+    events.addEventListener("pump-runtime", (event: MessageEvent<string>) => setRuntime(JSON.parse(event.data)));
     let errorTimer: ReturnType<typeof setTimeout> | undefined;
 
     events.addEventListener("devices", (event: MessageEvent<string>) => {
@@ -104,7 +114,8 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
           if (
             last && last.updated_at === reading.updated_at && last.uptime_ms === reading.uptime_ms &&
             last.jarak_cm === reading.jarak_cm && last.tinggi_air_cm === reading.tinggi_air_cm &&
-            last.level_persen === reading.level_persen && last.status === reading.status
+            last.status === reading.status && last.tinggi_tangki_cm === reading.tinggi_tangki_cm &&
+            last.batas_on === reading.batas_on && last.batas_off === reading.batas_off
           ) continue;
           updated.set(name, [...samples.slice(-59), reading]);
         }
@@ -127,8 +138,14 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
     return () => {
       clearTimeout(errorTimer);
       events.close();
+      setConnection("loading");
+      setReadings(new Map());
+      setPumpReadings(new Map());
+      setSensorNodes(new Map());
+      setPumpNodes(new Map());
+      setRuntime([]);
     };
-  }, [fieldId]);
+  }, [fieldId, networkOnline]);
 
   const pumps = livePumps ?? initialPumps;
   const sensors = pumps.flatMap((pump) => pump.sensors);
@@ -149,22 +166,38 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,1fr)]">
         <section className="farm-divider min-w-0 space-y-3 rounded-xl border p-4">
           <h3 className="font-bold">Level air</h3>
-          {connection === "error" && <p role="status" className="farm-text-muted text-sm">Data terbaru belum tersedia. Mencoba kembali…</p>}
+          {connection === "error" && <p role="status" className="farm-text-muted text-sm">{connectionMessage}</p>}
           {waterSensors.length ? waterSensors.map((sensor) => (
-            <SensorCard key={sensor.id} sensor={sensor} reading={sensor.type === "WATER_LEVEL" ? readings.get(sensor.name) : undefined}
-              history={sensor.type === "WATER_LEVEL" ? history.get(sensor.name) ?? [] : []} waiting={connection === "loading"} />
+            <div key={sensor.id}>
+              <SensorCard sensor={sensor} reading={sensor.active && isSensorOnline(sensorNodes.get(sensor.name)?.updatedAt, now) ? readings.get(sensor.name) : undefined}
+                history={history.get(sensor.name) ?? []} waiting={connection === "loading"} />
+              <p className="farm-text-muted mt-1 text-sm">
+                {sensor.active && isSensorOnline(sensorNodes.get(sensor.name)?.updatedAt, now) ? "ONLINE" : "OFFLINE"}
+                {" · Terakhir mengirim "}{formatUpdatedAt(sensorNodes.get(sensor.name)?.updatedAt)}
+              </p>
+            </div>
           )) : <p className="farm-text-muted text-sm">Belum ada sensor ketinggian air di lahan ini.</p>}
         </section>
         <section className="farm-divider min-w-0 space-y-3 rounded-xl border p-4">
           <h3 className="font-bold">Kontrol pompa</h3>
-          {!!pumps.length && <p className="farm-text-muted text-sm">Perubahan disimpan sebagai pengaturan pompa di database.</p>}
-          {pumps.length ? pumps.map((pump) => (
-            canControl ? (
-              <PumpControls key={pump.id} pump={pump} reading={pumpReadings.get(pump.name)} onSaved={onPumpSaved} />
-            ) : (
-              <p key={pump.id} className="farm-text-muted text-sm wrap-anywhere">{pump.name} ? {pumpReadings.get(pump.name)?.status_pompa ?? "Status belum tersedia"}</p>
-            )
-          )) : <p className="farm-text-muted text-sm">Belum ada pompa di lahan ini.</p>}
+          {pumps.length ? pumps.map((pump) => {
+            const node = pumpNodes.get(pump.name);
+            const actual = connection === "ready" && node?.online !== false && isOnline(node?.updatedAt, now, 15_000)
+              ? node?.pumpStatus : undefined;
+            return (
+              <div key={pump.id}>
+                {canControl ? (
+                  <PumpControls pump={pump} reading={connection === "ready" && isOnline(pumpReadings.get(pump.name)?.updated_at, now, 15_000) ? pumpReadings.get(pump.name) : undefined} onSaved={onPumpSaved} available={connection === "ready"} />
+                ) : (
+                  <p className="farm-text-muted text-sm wrap-anywhere">{pump.name} · {(connection === "ready" && pumpReadings.get(pump.name)?.status_pompa) || "Status belum tersedia"}</p>
+                )}
+                <p className="farm-text-muted mt-1 text-sm">
+                  Status relai {actual ?? "belum tersedia"} · {pump.automatic ? "AUTO" : "MANUAL"}
+                </p>
+                {connection === "ready" && <PumpTiming runtime={runtime.find(({ id }) => id === pump.id)} automatic={pump.automatic} now={now} />}
+              </div>
+            );
+          }) : <p className="farm-text-muted text-sm">Belum ada pompa di lahan ini.</p>}
         </section>
       </div>
     );
@@ -192,7 +225,7 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
       ) : (
         <ul aria-label="Pompa dan sensor" className="mt-4 space-y-3">
           {pumps.map((pump) => {
-            const telemetry = pumpReadings.get(pump.name);
+            const telemetry = connection === "ready" ? pumpReadings.get(pump.name) : undefined;
             return (
               <li key={pump.id} className="farm-divider rounded-xl border p-4 text-sm">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -211,7 +244,7 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
                           <p>{sensor.name}</p>
                           <p className="farm-text-muted text-xs">{sensorTypes[sensor.type].name}</p>
                         </div>
-                        <span className="farm-text-muted text-xs">{(sensor.type === "WATER_LEVEL" && readings.get(sensor.name)?.status) || sensorStatus}</span>
+                        <span className="farm-text-muted text-xs">{(connection === "ready" && sensor.type === "WATER_LEVEL" && readings.get(sensor.name)?.status) || sensorStatus}</span>
                       </li>
                     ))}
                   </ul>
@@ -241,16 +274,16 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
           setOpen(false);
           setFullscreenError(false);
         }}
-        className={`${GeistSans.className} fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[#F8FAFC] p-0 text-slate-900 [color-scheme:light]`}
+        className={`agri-monitor fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[#F8FAFC] p-0 text-slate-900 [color-scheme:light]`}
       >
         {open && (
           <div ref={viewport} className="h-full w-full overflow-y-auto overscroll-contain bg-[#F8FAFC] text-slate-900">
             <LiveMonitorHeader fieldName={fieldName} connection={connection} fullscreen={fullscreen}
-              updatedAt={lastUpdate} onFullscreen={toggleFullscreen} onClose={close} />
+              updatedAt={connection === "ready" ? lastUpdate : undefined} onFullscreen={toggleFullscreen} onClose={close} />
             <div className="mx-auto w-full max-w-[100rem] space-y-5 px-4 py-5 sm:px-8 sm:py-7">
               {fullscreenError && <p role="status" className="text-sm text-slate-700">Mode layar penuh tidak tersedia di browser ini.</p>}
               <LiveReadings pumps={pumps} readings={readings} history={history} pumpReadings={pumpReadings}
-                sensorNodes={sensorNodes} pumpNodes={pumpNodes} connection={connection} now={now} onPumpSaved={onPumpSaved} canControl={canControl} />
+                sensorNodes={sensorNodes} pumpNodes={pumpNodes} connection={connection} connectionMessage={connectionMessage} now={now} onPumpSaved={onPumpSaved} canControl={canControl} runtime={runtime} />
             </div>
           </div>
         )}
@@ -259,22 +292,24 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
   );
 }
 
-function PumpControls({ pump, reading, onSaved, compact = false }: {
+function PumpControls({ pump, reading, onSaved, available, compact = false }: {
   pump: Pump;
   reading?: PumpReading;
   compact?: boolean;
+  available: boolean;
   onSaved: (pump: Pick<Pump, "id" | "active" | "automatic">) => void;
 }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
 
   async function save(change: { automatic: boolean } | { active: boolean }) {
+    if (!navigator.onLine || !available || pending) return;
     setPending(true);
     setMessage("");
     try {
       const updated = await updateFieldPump(pump.id, change);
-      if (updated) onSaved(updated);
-      setMessage(updated ? "Pengaturan tersimpan." : "Pengaturan berubah atau pompa tidak tersedia.");
+      if (updated && navigator.onLine) onSaved(updated);
+      else setMessage("Perintah pompa belum dapat dikonfirmasi.");
     } catch {
       setMessage("Pengaturan gagal disimpan. Coba lagi.");
     } finally {
@@ -284,14 +319,14 @@ function PumpControls({ pump, reading, onSaved, compact = false }: {
 
   return (
     <div className={compact ? "space-y-3 border-t border-slate-200 pt-4 text-sm" : "farm-divider space-y-3 rounded-xl border p-3 text-sm"}>
-      {!compact && <h4 className="font-semibold wrap-anywhere">{pump.name}</h4>}
+      {!compact && <div className="flex items-center gap-3"><PumpIllustration className="agri-pump-art" /><h4 className="font-semibold wrap-anywhere">{pump.name}</h4></div>}
       {!compact && <p className="farm-text-muted">
-        Status perangkat {reading?.status_pompa ?? "belum tersedia"}{reading?.mode && ` · ${reading.mode}`}
+        Perintah pompa {reading?.status_pompa ?? "belum tersedia"}{reading?.mode && ` · ${reading.mode}`}
       </p>}
       <div role="group" aria-label={`Mode operasi ${pump.name}`} className="grid grid-cols-2 gap-2">
         {[true, false].map((automatic) => (
           <Button key={String(automatic)} type="button" variant={pump.automatic === automatic ? "outline" : "ghost"}
-            aria-pressed={pump.automatic === automatic} disabled={pending}
+            aria-pressed={pump.automatic === automatic} disabled={pending || !available}
             onClick={() => { if (pump.automatic !== automatic) void save({ automatic }); }}>
             {automatic ? "Otomatis" : "Manual"}
           </Button>
@@ -301,14 +336,14 @@ function PumpControls({ pump, reading, onSaved, compact = false }: {
         <div role="group" aria-label={`Perintah manual ${pump.name}`} className="grid grid-cols-2 gap-2">
           {[true, false].map((active) => (
             <Button key={String(active)} type="button" variant={pump.active === active ? "default" : "outline"}
-              disabled={pending} aria-pressed={pump.active === active}
+              disabled={pending || !available} aria-pressed={pump.active === active}
               onClick={() => { if (pump.active !== active) void save({ active }); }}>
               {active ? "Nyalakan (ON)" : "Matikan (OFF)"}
             </Button>
           ))}
         </div>
       )}
-      <p role="status" className={compact ? "text-slate-600" : "farm-text-muted"}>{pending ? "Menyimpan…" : message}</p>
+      <p role="status" className={compact ? "text-slate-600" : "farm-text-muted"}>{pending ? "Menyimpan…" : available ? message : ""}</p>
     </div>
   );
 }
@@ -323,14 +358,16 @@ function latestUpdate(readings: WaterReading[], pumpReadings: PumpReading[]) {
   return last || undefined;
 }
 
-function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pumpNodes, connection, now, onPumpSaved, canControl }: {
+function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pumpNodes, connection, connectionMessage, now, onPumpSaved, canControl, runtime }: {
   pumps: Pump[];
   readings: Map<string, WaterReading>;
   history: Map<string, Reading[]>;
   pumpReadings: Map<string, PumpReading>;
   sensorNodes: Map<string, NodeTelemetry>;
   pumpNodes: Map<string, NodeTelemetry>;
+  runtime: LivePumpRuntime[];
   connection: Connection;
+  connectionMessage: string;
   now: number;
   canControl: boolean;
   onPumpSaved: (pump: Pick<Pump, "id" | "active" | "automatic">) => void;
@@ -353,8 +390,7 @@ function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pum
   const sensorItems = pumps.flatMap((pump) => pump.sensors.map((sensor) => {
     const reading = sensor.type === "WATER_LEVEL" ? readings.get(sensor.name) : undefined;
     const node = sensorNodes.get(sensor.name);
-    const online = sensor.active && connection === "ready" && node?.online !== false &&
-      isOnline(node?.updatedAt, now, 2 * sensor.reportingIntervalMs);
+    const online = sensor.active && isSensorOnline(node?.updatedAt, now);
     return { sensor, reading, node, pumpName: pump.name, online };
   }));
   const onlineSensors = sensorItems.filter(({ online }) => online);
@@ -371,7 +407,7 @@ function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pum
     <>
       {connection === "error" && (
         <p role="status" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
-          <AlertTriangle size={18} className="shrink-0" aria-hidden="true" /> Koneksi telemetri terputus. Mencoba menyambung kembali…
+          <AlertTriangle size={18} className="shrink-0" aria-hidden="true" /> {connectionMessage}
         </p>
       )}
       <MonitorSummary total={sensorItems.length} online={onlineSensors.length}
@@ -383,7 +419,8 @@ function LiveReadings({ pumps, readings, history, pumpReadings, sensorNodes, pum
         {pumpItems.length ? pumpItems.map(({ pump, reading, workerOnline, node, nodeOnline }) => (
           <PumpMonitorCard key={pump.id} pump={pump} reading={reading} workerOnline={workerOnline}
             node={node} nodeOnline={nodeOnline}>
-            {canControl && <PumpControls pump={pump} onSaved={onPumpSaved} compact />}
+            {connection === "ready" && <PumpTiming runtime={runtime.find(({ id }) => id === pump.id)} automatic={pump.automatic} now={now} />}
+            {canControl && <PumpControls pump={pump} onSaved={onPumpSaved} available={connection === "ready"} compact />}
           </PumpMonitorCard>
         )) : <EmptyState>Belum ada pompa di lahan ini.</EmptyState>}
       </section>
@@ -440,17 +477,18 @@ function SensorCard({ sensor, reading, history, waiting, expanded = false }: {
         {reading && <span className="farm-text-accent text-xs font-bold">{reading.status}</span>}
       </header>
       {reading ? (
-        <ReadingDetails values={[
+        <>
+          <div className="mt-3"><WaterTankGauge height={reading.tinggi_air_cm}
+            tankHeight={reading.tinggi_tangki_cm} min={reading.batas_on} max={reading.batas_off} /></div>
+          <ReadingDetails values={[
           ["Jarak", `${reading.jarak_cm} cm`],
           ["Tinggi air", `${reading.tinggi_air_cm} cm`],
-          ["Level", `${reading.level_persen}%`],
           ["Tinggi tangki", reading.tinggi_tangki_cm === undefined ? undefined : `${reading.tinggi_tangki_cm} cm`],
-          ["Status pompa menurut sensor", reading.status_pompa],
-          ["Batas ON", reading.batas_on],
-          ["Batas OFF", reading.batas_off],
+          ["Permintaan pompa", reading.status_pompa],
           ["Diperbarui", updatedAt(reading.updated_at)],
           ["Uptime", `${Math.floor(reading.uptime_ms / 1000)} dtk`],
-        ]} />
+          ]} />
+        </>
       ) : (
         <p className="farm-text-muted mt-3 text-sm">
           {waiting ? "Menunggu data sensor…" : history.length ? "Data terbaru belum tersedia." : "Belum ada pembacaan untuk nama sensor ini."}
@@ -458,14 +496,14 @@ function SensorCard({ sensor, reading, history, waiting, expanded = false }: {
       )}
       {!!history.length && (
         <figure className="mt-4">
-          <figcaption className="farm-text-muted mb-2 text-xs">Level air (%) menurut waktu diterima</figcaption>
+          <figcaption className="farm-text-muted mb-2 text-xs">Riwayat ketinggian air (cm)</figcaption>
           <div className={expanded ? "h-56 min-w-0 lg:h-72" : "h-40 min-w-0"}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={history} margin={{ top: 8, right: 18, bottom: 0, left: 0 }}>
                 <XAxis dataKey="receivedAt" type="number" domain={["dataMin", "dataMax"]} tickFormatter={(value) => timeFormat.format(value)} tick={{ fontSize: 10 }} />
-                <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} width={30} tick={{ fontSize: 10 }} />
+                <YAxis domain={[0, "auto"]} width={40} tick={{ fontSize: 10 }} />
                 <Tooltip labelFormatter={(value) => timeFormat.format(Number(value))} />
-                <Line dataKey="level_persen" name="Level air" unit="%" stroke="var(--farm-chart-line)" strokeWidth={2} dot={history.length === 1} isAnimationActive={false} />
+                <Line dataKey="tinggi_air_cm" name="Ketinggian air" unit=" cm" stroke="var(--farm-chart-line)" strokeWidth={2} dot={history.length === 1} isAnimationActive={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>

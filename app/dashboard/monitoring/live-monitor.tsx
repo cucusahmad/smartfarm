@@ -12,7 +12,8 @@ import { PumpTiming, type LivePumpRuntime } from "./pump-timing";
 import { PumpIllustration } from "@/components/pump-illustration";
 import { useNetworkOnline } from "@/components/use-network-online";
 import { formatUpdatedAt, isOnline, latestReadings, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
-import { LiveMonitorHeader, MonitorSummary, PumpMonitorCard, WaterSensorCard, WaterTankGauge } from "./monitor-components";
+import { LiveMonitorHeader, MonitorSummary, PumpMonitorCard, WaterSensorCard } from "./monitor-components";
+import { WaterTankGauge } from "./water-tank-gauge";
 
 const timeFormat = new Intl.DateTimeFormat("id-ID", { timeStyle: "medium", timeZone: "Asia/Jakarta" });
 const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
@@ -165,7 +166,7 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
     return (
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,1fr)]">
         <section className="farm-divider min-w-0 space-y-3 rounded-xl border p-4">
-          <h3 className="font-bold">Level air</h3>
+          <h3 className="font-bold">Sensor air</h3>
           {connection === "error" && <p role="status" className="farm-text-muted text-sm">{connectionMessage}</p>}
           {waterSensors.length ? waterSensors.map((sensor) => (
             <div key={sensor.id}>
@@ -478,11 +479,9 @@ function SensorCard({ sensor, reading, history, waiting, expanded = false }: {
       </header>
       {reading ? (
         <>
-          <div className="mt-3"><WaterTankGauge height={reading.tinggi_air_cm}
+          <div className="mt-3"><WaterTankGauge distance={reading.jarak_cm} height={reading.tinggi_air_cm}
             tankHeight={reading.tinggi_tangki_cm} min={reading.batas_on} max={reading.batas_off} /></div>
           <ReadingDetails values={[
-          ["Jarak", `${reading.jarak_cm} cm`],
-          ["Tinggi air", `${reading.tinggi_air_cm} cm`],
           ["Tinggi tangki", reading.tinggi_tangki_cm === undefined ? undefined : `${reading.tinggi_tangki_cm} cm`],
           ["Permintaan pompa", reading.status_pompa],
           ["Diperbarui", updatedAt(reading.updated_at)],

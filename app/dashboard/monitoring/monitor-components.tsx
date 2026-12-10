@@ -9,8 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { NodeTelemetry, PumpReading, WaterReading } from "@/lib/monitoring";
 import { sensorTypes } from "../lahan/sensor-types";
-import { formatUpdatedAt, formatWaterHeight, tankFillPercent, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
-import styles from "./water-tank.module.css";
+import { formatUpdatedAt, formatWaterHeight, timestamp, type Connection, type Pump, type Reading } from "./monitor-data";
+import { WaterTankGauge } from "./water-tank-gauge";
 import { MonitorHistoryChart } from "./monitor-history-chart";
 
 const cardClass = "rounded-xl border-slate-200 shadow-sm shadow-slate-900/5";
@@ -197,74 +197,6 @@ export const PumpMonitorCard = memo(function PumpMonitorCard({
   );
 });
 
-const tankScale = [0, 20, 40, 60, 80, 100];
-const tankY = (percent: number) => 106 - percent;
-
-function WaterTank({ level, min, max, tankHeight }: { level?: number; min?: number; max?: number; tankHeight?: number }) {
-  const id = useId();
-  const clipId = `${id}-clip`;
-  const waterId = `${id}-water`;
-  const glassId = `${id}-glass`;
-
-  return (
-    <svg aria-hidden="true" className="h-28 w-full min-w-0" viewBox="0 0 108 112">
-      <defs>
-        <clipPath id={clipId}><rect x="9" y="6" width="48" height="100" rx="8" /></clipPath>
-        <linearGradient id={waterId} x2="0%" y2="100%">
-          <stop stopColor="#38bdf8" stopOpacity=".55" />
-          <stop offset="1" stopColor="#2563eb" stopOpacity=".75" />
-        </linearGradient>
-        <linearGradient id={glassId}>
-          <stop stopColor="#bfdbfe" stopOpacity=".4" />
-          <stop offset=".48" stopColor="white" stopOpacity=".3" />
-          <stop offset="1" stopColor="#dbeafe" stopOpacity=".5" />
-        </linearGradient>
-      </defs>
-      <rect x="9" y="6" width="48" height="100" rx="8" fill={`url(#${glassId})`} />
-      <g clipPath={`url(#${clipId})`}>
-        <g className="transition-transform duration-700 ease-out motion-reduce:transition-none"
-          style={{ transform: `translateY(${tankY(level ?? 0)}px)` }}>
-          <path className={styles.wave} fill={`url(#${waterId})`}
-            d="M9 2 q12 -4 24 0 t24 0 t24 0 t24 0 V102 H9 Z" />
-        </g>
-        <path d="M14 17 V94" stroke="white" strokeOpacity=".65" strokeLinecap="round" />
-      </g>
-      <rect x="9" y="6" width="48" height="100" rx="8" fill="none" stroke="#94a3b8" />
-      {tankScale.map((tick) => (
-        <g key={tick} className="fill-slate-600 text-[9px] tabular-nums">
-          <path d={`M59 ${tankY(tick)} h5`} stroke="#94a3b8" />
-          <text x="67" y={tankY(tick)} dominantBaseline="central">{formatWaterHeight(tankHeight === undefined ? undefined : tick * tankHeight / 100)}</text>
-        </g>
-      ))}
-      {min !== undefined && (
-        <path d={`M8 ${tankY(min)} H58`} className="stroke-amber-600" strokeDasharray="3 2" strokeWidth="1.5" />
-      )}
-      {max !== undefined && (
-        <path d={`M8 ${tankY(max)} H58`} className="stroke-emerald-600" strokeDasharray="3 2" strokeDashoffset="2.5" strokeWidth="1.5" />
-      )}
-    </svg>
-  );
-}
-
-export function WaterTankGauge({ height, min, max, tankHeight, stored = false }: {
-  height?: number; min?: number; max?: number; tankHeight?: number; stored?: boolean;
-}) {
-  return (
-    <div className="grid grid-cols-[3fr_2fr] items-center rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-slate-600">{stored ? "Level air terakhir" : "Level air"}</p>
-        <p className="text-4xl font-bold tracking-tight tabular-nums">{formatWaterHeight(height) ?? "—"}</p>
-        <p className="mt-2 flex flex-wrap gap-x-2 text-sm font-medium text-slate-700">
-          <span>ON {formatWaterHeight(min) ?? "—"}</span>
-          <span>OFF {formatWaterHeight(max) ?? "—"}</span>
-        </p>
-      </div>
-      {!!tankHeight && tankHeight > 0 && <WaterTank level={tankFillPercent(height, tankHeight)}
-        min={tankFillPercent(min, tankHeight)} max={tankFillPercent(max, tankHeight)} tankHeight={tankHeight} />}
-    </div>
-  );
-}
-
 const SensorRealtimeChart = memo(function SensorRealtimeChart({ history, online }: { history: Reading[]; online: boolean }) {
   const fillId = useId();
   const samples = history.flatMap((reading) => reading.tinggi_air_cm < 0 || reading.jarak_cm < 0
@@ -309,11 +241,8 @@ export const WaterSensorCard = memo(function WaterSensorCard({
 }) {
   const current = online ? reading : undefined;
   const invalid = !!current && (current.tinggi_air_cm < 0 || current.jarak_cm < 0);
-  const valid = invalid ? undefined : current;
   const stored = online ? undefined : history.findLast((sample) => sample.tinggi_air_cm >= 0 && sample.jarak_cm >= 0);
-  const gaugeReading = valid ?? stored;
-  const min = (current ?? stored)?.batas_on;
-  const max = (current ?? stored)?.batas_off;
+  const gaugeReading = current ?? stored;
   const isWaterSensor = sensor.type === "WATER_LEVEL";
 
   return (
@@ -339,11 +268,10 @@ export const WaterSensorCard = memo(function WaterSensorCard({
       ]} />
       {isWaterSensor ? (
         <>
-          <WaterTankGauge height={gaugeReading?.tinggi_air_cm} tankHeight={gaugeReading?.tinggi_tangki_cm}
-            stored={stored !== undefined} min={min} max={max} />
+          <WaterTankGauge distance={gaugeReading?.jarak_cm} height={gaugeReading?.tinggi_air_cm}
+            tankHeight={gaugeReading?.tinggi_tangki_cm} min={gaugeReading?.batas_on} max={gaugeReading?.batas_off}
+            stored={stored !== undefined} />
           <Metrics values={[
-            ["Jarak sensor", measurement(current?.jarak_cm, " cm")],
-            ["Tinggi air", measurement(current?.tinggi_air_cm, " cm")],
             ["Tinggi tangki", measurement(current?.tinggi_tangki_cm, " cm")],
             ["Permintaan pompa", current?.status_pompa],
           ]} />

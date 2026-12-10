@@ -6,12 +6,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { PumpIllustration } from "@/components/pump-illustration";
 import { useNetworkOnline } from "@/components/use-network-online";
-import { formatUpdatedAt, formatWaterHeight, tankFillPercent } from "../monitoring/monitor-data";
+import { formatUpdatedAt, formatWaterHeight } from "../monitoring/monitor-data";
 import { isSensorOnline } from "@/lib/monitoring";
 import { PumpTiming, type LivePumpRuntime } from "../monitoring/pump-timing";
 import type { NodeTelemetry, WaterReading } from "@/lib/monitoring";
 import { updateFieldPump } from "../lahan/actions";
 import { isOnline, timestamp, type Connection, type Pump } from "../monitoring/monitor-data";
+import { WaterTankGauge } from "../monitoring/water-tank-gauge";
 import { FarmerHistory } from "./farmer-history";
 import styles from "./farmer-monitor.module.css";
 
@@ -337,8 +338,6 @@ function SensorCard({ sensor, reading, node, online }: {
 }) {
   const [details, setDetails] = useState(false);
   const condition = reading ? conditions[reading.status] : undefined;
-  const height = formatWaterHeight(reading?.tinggi_air_cm);
-  const fill = tankFillPercent(reading?.tinggi_air_cm, reading?.tinggi_tangki_cm);
   return (
     <article className={card}>
       <div className={styles.sensorHeader}>
@@ -349,20 +348,11 @@ function SensorCard({ sensor, reading, node, online }: {
         </div>
       </div>
       {sensor.type === "WATER_LEVEL" && (
-        <div className={styles.measurement}>
-          <div>
-            {height ? <p className={styles.level}>{height}</p>
-              : <p className={styles.noReading}>Tinggi air belum tersedia</p>}
-            {online && condition && <p className={styles.badge} data-tone={condition.tone}>{condition.label}</p>}
-            {!online && reading && <p className={styles.badge} data-tone="gray">Data Terakhir</p>}
-          </div>
-          {fill !== undefined && <div aria-hidden="true" className={styles.gauge} data-online={online}>
-            {fill > 0 && <div className={styles.water} style={{ height: `${fill}%` }}>
-              <svg viewBox="0 0 84 14" preserveAspectRatio="none">
-                <path d="M0 7 Q 10 1 21 7 T 42 7 T 63 7 T 84 7 V14 H0Z" fill="currentColor" />
-              </svg>
-            </div>}
-          </div>}
+        <div className="mt-3">
+          <WaterTankGauge distance={reading?.jarak_cm} height={reading?.tinggi_air_cm}
+            tankHeight={reading?.tinggi_tangki_cm} min={reading?.batas_on} max={reading?.batas_off}
+            stored={!online && reading !== undefined} />
+          {online && condition && <p className={`${styles.badge} mt-2`} data-tone={condition.tone}>{condition.label}</p>}
         </div>
       )}
       <p className={styles.updated}><Clock3 size={15} aria-hidden="true" />{formatUpdatedAt(node?.updatedAt ?? reading?.updated_at)}</p>

@@ -21,13 +21,13 @@ export function WaterTankGauge({ distance, height, tankHeight, min, max, stored 
   return (
     <div className="farm-divider farm-dashboard-header grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(5.5rem,36%)] items-center gap-2 rounded-xl border p-3 sm:gap-3 sm:p-4">
       <div className="min-w-0">
-        <p className="farm-text-muted text-sm font-semibold">Jarak Sensor ke Permukaan Air</p>
+        <p className="farm-text-muted text-sm font-semibold">Tinggi Air</p>
         <p className="mt-1 text-3xl leading-tight font-bold tracking-tight wrap-anywhere tabular-nums sm:text-4xl">
-          {distanceLabel ?? "—"}
+          {heightLabel ?? "—"}
         </p>
         {stored && <p className="farm-text-muted text-xs font-medium">Data terakhir</p>}
         <dl className="farm-text-muted mt-2 space-y-1 text-sm">
-          <div className="flex flex-wrap gap-x-1.5"><dt>Tinggi air</dt><dd className="font-semibold">{heightLabel ?? "—"}</dd></div>
+          <div className="flex flex-wrap gap-x-1.5"><dt>Jarak Sensor ke Permukaan Air</dt><dd className="font-semibold">{distanceLabel ?? "—"}</dd></div>
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
             <div className="flex flex-wrap items-center gap-x-1.5">
               <dt className="flex items-center gap-1"><span aria-hidden="true" className="w-3 border-t-2 border-dashed border-amber-600" />Batas ON</dt>

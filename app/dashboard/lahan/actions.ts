@@ -2,10 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import type { Prisma } from "@/app/generated/prisma/client";
+import { deviceName, effectiveDistance } from "@/lib/irrigation";
+import { Prisma } from "@/app/generated/prisma/client";
 import { db } from "@/lib/db";
 import { firebaseDeviceKey } from "@/lib/monitoring";
-import { initializePumpTelemetry } from "@/lib/pump-telemetry";
 import { farmerScope, fieldScope, requireManager, requireUser } from "@/lib/session";
 import { isPaddyType } from "./paddy-types";
 import { pumpMeasurements, pumpPowerSources, pumpPowerUnits } from "./pump-fields";
@@ -138,12 +138,6 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
     }
 
     if (id === null) {
-      try {
-        await initializePumpTelemetry(name);
-      } catch (error) {
-        console.error("Gagal menyiapkan data pompa di Firebase", error);
-        return "Data pompa gagal disiapkan di Firebase. Silakan coba lagi.";
-      }
       await tx.fieldPump.create({ data: { ...data, fieldId } });
     } else {
       const current = ownedPumps.find((pump) => pump.id === id);
@@ -158,7 +152,7 @@ export async function saveFieldPump(fieldId: number, id: number | null, _previou
       if (!result.count) return "Pompa tidak ditemukan.";
     }
     return "";
-  }, id === null ? 15_000 : undefined);
+  });
   if (error) return error;
   finishDeviceChange(`status=pump-saved&lahan=${fieldId}&kelola=pompa#kelola-lahan`);
 }
@@ -175,6 +169,19 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
   if (!Number.isInteger(reportingIntervalMs) || reportingIntervalMs < 1000 || reportingIntervalMs > 3_600_000) {
     return "Isi interval kirim perangkat antara 1000 dan 3600000 milidetik.";
   }
+  const water = type === "WATER_LEVEL";
+  const numeric = (key: string) => Number(readText(form, key).replace(",", ".") || NaN);
+  const irrigation = water ? {
+    jarak_permukaan_cm: numeric("jarak_permukaan_cm"),
+    koreksi_cm: numeric("koreksi_cm"),
+    batas_on: numeric("batas_on"),
+    batas_off: numeric("batas_off"),
+    batas_unit: "cm",
+  } : undefined;
+  if (irrigation && !effectiveDistance(irrigation)) {
+    return "Jarak tanah dan efektif harus 3–450 cm. Pastikan 0 ≤ ON < OFF dan OFF maksimal jarak efektif dikurangi 3 cm.";
+  }
+  if (water) form.set("firebasePath", "");
   const logging = loggingSettings(form);
   if (!logging) return "Periksa Firebase path, interval logging, dan retensi.";
 
@@ -184,6 +191,17 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
     });
     if (!pump) return "Pompa tidak ditemukan.";
 
+    const current = id === null ? null : await tx.pumpSensor.findFirst({ where: { id, pumpId } });
+    if (id !== null && !current) return "Sensor tidak ditemukan.";
+    if (water) {
+      const key = current?.type === "WATER_LEVEL" ? deviceName(current) : name;
+      if (!firebaseDeviceKey(key)) return "Identitas perangkat tidak valid.";
+      logging.firebasePath = "/monitoring_air/" + key;
+      const duplicate = await tx.pumpSensor.findFirst({
+        where: { type, firebasePath: logging.firebasePath, id: id === null ? undefined : { not: id } },
+      });
+      if (duplicate) return "Identitas perangkat sudah digunakan.";
+    }
     const existing = await tx.pumpSensor.findFirst({
       where: { name: { equals: name, mode: "insensitive" }, id: id === null ? undefined : { not: id } },
       select: { id: true },
@@ -193,11 +211,18 @@ export async function savePumpSensor(pumpId: number, id: number | null, _previou
     }
 
     if (id === null) {
-      await tx.pumpSensor.create({ data: { name, type, pumpId, reportingIntervalMs, ...logging } });
+      await tx.pumpSensor.create({ data: { name, type, pumpId, reportingIntervalMs, ...logging, ...irrigation } });
     } else {
       const result = await tx.pumpSensor.updateMany({
         where: { id, pumpId, pump: { field: fieldScope(user) } },
-        data: { name, type, reportingIntervalMs, ...logging },
+        data: {
+          name, type, reportingIntervalMs, ...logging, ...irrigation,
+          ...(current?.type !== type && { lastRequest: null, jarak_permukaan_cm: irrigation?.jarak_permukaan_cm ?? null }),
+          ...((current?.type !== type || (irrigation && (
+            current.jarak_permukaan_cm !== irrigation.jarak_permukaan_cm || current.koreksi_cm !== irrigation.koreksi_cm ||
+            current.batas_on !== irrigation.batas_on || current.batas_off !== irrigation.batas_off
+          ))) && { latestReading: Prisma.DbNull }),
+        },
       });
       if (!result.count) return "Sensor tidak ditemukan.";
     }

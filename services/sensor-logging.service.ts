@@ -16,6 +16,11 @@ export function parsePathGrants(input: string): Grants {
   return grants as Grants;
 }
 
+function usesProcessedReading(sensor: { type: string; jarak_permukaan_cm: number | null; firebasePath: string }) {
+  return sensor.type === "WATER_LEVEL" &&
+    (sensor.jarak_permukaan_cm !== null || sensor.firebasePath.startsWith("/monitoring_air/"));
+}
+
 async function persistReading(sensor: Candidate, payload: unknown) {
   return db.$transaction(async (tx) => {
     // Serialize competing workers and changes to the master sensor.
@@ -28,6 +33,9 @@ async function persistReading(sensor: Candidate, payload: unknown) {
       },
     });
     const now = new Date();
+    if (current && usesProcessedReading(current)) {
+      payload = current.latestReading;
+    }
     const recordedAt = validReading(payload, sensor.type, now.getTime());
     if (!current || !recordedAt || !due(current.lastLoggedAt, current.loggingIntervalSeconds, now.getTime())) return false;
     const latest = await tx.sensorLog.findFirst({
@@ -85,6 +93,7 @@ export class SensorLoggingService {
       allowed.add(sensor.id);
       const previous = this.subscriptions.get(sensor.id);
       if (previous && previous.sensor.firebasePath === sensor.firebasePath &&
+          usesProcessedReading(previous.sensor) === usesProcessedReading(sensor) &&
           previous.sensor.pumpId === sensor.pumpId && previous.sensor.type === sensor.type &&
           previous.sensor.pump.field.ownerId === sensor.pump.field.ownerId) {
         previous.sensor = sensor;
@@ -106,7 +115,7 @@ export class SensorLoggingService {
 
   connect() {
     for (const subscription of this.subscriptions.values()) {
-      if (subscription.stop || Date.now() < subscription.retryAt) continue;
+      if (usesProcessedReading(subscription.sensor) || subscription.stop || Date.now() < subscription.retryAt) continue;
       const id = subscription.sensor.id;
       const cancel = (error: Error) => {
         failed = true;
@@ -143,10 +152,11 @@ export class SensorLoggingService {
       const { sensor, payload } = subscription;
       const now = Date.now();
       if (!due(sensor.lastLoggedAt, sensor.loggingIntervalSeconds, now) ||
-          !validReading(payload, sensor.type, now)) continue;
+          (!usesProcessedReading(sensor) &&
+            !validReading(payload, sensor.type, now))) continue;
 
       for (let attempt = 0; connected() && !signal?.aborted; attempt++) {
-        if (subscription.payload !== payload) break;
+        if (subscription.payload !== payload && !usesProcessedReading(sensor)) break;
         try {
           if (await persistReading(sensor, payload)) {
             saved++;

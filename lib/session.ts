@@ -37,12 +37,7 @@ export async function requireManager() {
   return user;
 }
 
-export function fieldScope(user: SessionUser) {
-  if (user.role === "SUPERADMIN") return {};
-  return user.role === "PETANI"
-    ? { farmerId: user.petani?.id ?? "00000000-0000-0000-0000-000000000000" }
-    : { ownerId: user.id, owner: { deletedAt: null, poktan: { isNot: null } } };
-}
+export { fieldScope } from "./field-scope";
 
 export function farmerScope(user: SessionUser) {
   return user.role === "POKTAN" ? { poktan: { userId: user.id } } : {};

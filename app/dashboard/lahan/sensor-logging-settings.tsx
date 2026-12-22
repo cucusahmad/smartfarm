@@ -16,7 +16,7 @@ export type LoggingValues = {
 const selectClass = "farm-input h-12 w-full rounded-xl border px-3";
 const formatter = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
 
-export function SensorLoggingSettings({ sensor }: { sensor?: LoggingValues }) {
+export function SensorLoggingSettings({ sensor, path }: { sensor?: LoggingValues; path?: string }) {
   const seconds = sensor?.loggingIntervalSeconds ?? 300;
   const [interval, setIntervalOption] = useState(Object.hasOwn(intervalOptions, seconds) ? String(seconds) : "custom");
   const [custom, setCustom] = useState(String(seconds));
@@ -32,7 +32,7 @@ export function SensorLoggingSettings({ sensor }: { sensor?: LoggingValues }) {
       <label className="flex items-center gap-2"><input type="checkbox" name="sensorActive" checked={active} onChange={(event) => setActive(event.target.checked)} /> Sensor aktif</label>
       <label className="flex items-center gap-2"><input type="checkbox" name="loggingEnabled" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> Simpan riwayat sensor</label>
       <label className="grid gap-2">Lokasi pembacaan sensor
-        <Input className="farm-input" name="firebasePath" maxLength={1024} defaultValue={sensor?.firebasePath} placeholder="/monitoring_air/air01" />
+        <Input className="farm-input" name="firebasePath" maxLength={1024} key={path === undefined ? "custom" : "auto"} readOnly={path !== undefined} value={path} defaultValue={path === undefined ? sensor?.firebasePath : undefined} placeholder="/monitoring_air/air01" />
         <span className="farm-text-muted text-xs">Riwayat mulai dicatat setelah lokasi diisi dan operator memberikan akses.</span>
       </label>
       <label className="grid gap-2">Interval penyimpanan

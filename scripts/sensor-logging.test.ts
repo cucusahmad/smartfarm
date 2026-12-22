@@ -6,10 +6,33 @@ import { test } from "node:test";
 import { ServerValue, type Database } from "firebase-admin/database";
 import pg from "pg";
 import { isSensorOnline, readPump, readWater } from "../lib/monitoring.ts";
+import { fieldScope } from "../lib/field-scope.ts";
+import { effectiveDistance, processWater } from "../lib/irrigation.ts";
 import { resolvePumpRuntime } from "../lib/pump-runtime.ts";
 import { due, firebasePath, loggingSettings, validReading } from "../lib/sensor-logging-policy.ts";
 
 const water = { tinggi_air_cm: 16, jarak_cm: 12, metadata: { unit: "cm" } };
+
+const irrigation = { jarak_permukaan_cm: 20, koreksi_cm: 0, batas_on: 2, batas_off: 5, batas_unit: "cm" };
+test("jarak mentah, koreksi, batas fisik, dan hysteresis", () => {
+  const now = Date.now();
+  const raw = { nama_sensor: "air01", jarak_cm: 12, updated_at: now, uptime_ms: 125000 };
+  const sample = (jarak_cm: unknown, koreksi_cm = 0, previous: "ON" | "OFF" | null = null) =>
+    processWater("air01", { ...raw, jarak_cm }, { ...irrigation, koreksi_cm }, previous, now);
+  assert.deepEqual(sample(12), { ...raw, ...irrigation, tinggi_tangki_cm: 20, tinggi_air_cm: 8,
+    level_persen: 40, status: "PENUH", status_pompa: "OFF" });
+  assert.equal(readWater("air01", sample(12, 0.5))?.tinggi_air_cm, 8.5);
+  assert.equal(readWater("air01", sample(12, -0.5))?.tinggi_air_cm, 7.5);
+  assert.equal(readWater("air01", sample(21))?.tinggi_air_cm, 0);
+  assert.equal(sample(18)?.status_pompa, "ON");
+  assert.equal(sample(17)?.status_pompa, "OFF");
+  assert.equal(sample(17, 0, "ON")?.status_pompa, "ON");
+  assert.equal(sample(15, 0, "ON")?.status_pompa, "OFF");
+  for (const bad of [null, 0, 2.9, 451, NaN, Infinity, "12"]) assert.equal(sample(bad), undefined);
+  for (const bad of [{ batas_off: 18 }, { batas_on: 5 }, { koreksi_cm: -20 }, { koreksi_cm: NaN }]) {
+    assert.equal(effectiveDistance({ ...irrigation, ...bad }), undefined);
+  }
+});
 
 test("status sensor dan batas durasi AUTO", () => {
   const now = new Date("2026-12-06T00:30:00Z");
@@ -131,8 +154,8 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     const nodes = new Map<string, unknown>([
       [pumpPath, { batas_on: 25, batas_off: 75, obsolete: true }],
       [relayPath, reading("ON", { updated_at: firstRelayAt })],
-      [firstSensorPath, reading("off", { tinggi_air_cm: 37, batas_on: 5, batas_off: 10, batas_unit: "cm" })],
-      [secondSensorPath, reading("on", { tinggi_air_cm: 21, batas_on: 5, batas_off: 10, batas_unit: "cm" })],
+      [firstSensorPath, reading("off", { tinggi_air_cm: 37, level_persen: 74, batas_on: 5, batas_off: 10, batas_unit: "cm" })],
+      [secondSensorPath, reading("on", { tinggi_air_cm: 21, level_persen: 42, batas_on: 5, batas_off: 10, batas_unit: "cm" })],
       [foreignPath, reading("on")],
     ]);
     const writes: string[] = [];
@@ -176,14 +199,14 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.deepEqual(firstPayload, {
       nama_pompa: "Pompa", status_pompa: "ON", jumlah_sensor: 2, sensor_on: 1, sensor_off: 1,
       mode: "AUTO", kondisi: "NORMAL", status_sensor: { Lama: "OFF", Kedua: "ON" },
-      level_minimum: 21, level_maksimum: 37, level_unit: "cm", batas_on: 5, batas_off: 10, batas_unit: "cm", updated_at: ServerValue.TIMESTAMP,
+      level_minimum: 42, level_maksimum: 74, level_unit: "%", batas_on: 5, batas_off: 10, batas_unit: "cm", updated_at: ServerValue.TIMESTAMP,
     });
     assert.equal(readPump("Pompa", payload(), new Set(["Lama", "Kedua"]))?.status_pompa, "ON");
 
     nodes.set(firstSensorPath, reading("ON", { updated_at: Date.now() - 29 * 60_000 }));
     await sync();
     assert.equal(payload().status_pompa, "ON");
-    assert.equal(payload().sensor_on, 2);
+    assert.equal(payload().sensor_on, 1);
     assert.equal(await db.actuatorHistory.count({ where: { pumpId: 1 } }), 1);
 
     const { id: pumpId } = await db.fieldPump.findUniqueOrThrow({ where: { id: 1 } });
@@ -248,7 +271,7 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.deepEqual({ ...payload(), uptime_ms }, {
       ...firstPayload, uptime_ms, mode: "MANUAL", status_pompa: "ON",
       sensor_on: 0, sensor_off: 2, status_sensor: { Lama: "OFF", Kedua: "OFF" },
-      level_minimum: 85, level_maksimum: 91, batas_on: null, batas_off: null, batas_unit: null,
+      level_minimum: null, level_maksimum: null, batas_on: null, batas_off: null, batas_unit: null,
     });
     assert.ok([firstSensorPath, secondSensorPath].every((path) => reads.includes(path)));
     nodes.set(secondSensorPath, null);
@@ -291,6 +314,39 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     assert.equal(writes.length, previousWrites + 2);
     await db.pumpSensor.deleteMany({ where: { id: { in: [second.id, foreign.id] } } });
     await db.fieldPump.delete({ where: { id: otherId } });
+
+    const configured = await db.pumpSensor.create({ data: {
+      pumpId, type: "WATER_LEVEL", name: "Nama tampilan baru", firebasePath: "/monitoring_air/air01", ...irrigation,
+    } });
+    const raw = { nama_sensor: "air01", updated_at: Date.now(), uptime_ms: 123, jarak_cm: 18 };
+    nodes.set(configured.firebasePath, raw);
+    await sync();
+    const where = { id: configured.id };
+    assert.equal((await db.pumpSensor.findUniqueOrThrow({ where })).lastRequest, "ON");
+    const middle = { ...raw, jarak_cm: 17, updated_at: raw.updated_at + 1 };
+    nodes.set(configured.firebasePath, middle);
+    await sync();
+    assert.equal((payload().status_sensor as Record<string, string>).air01, "ON");
+    const processed = new SensorLoggingService({ 1: [configured.firebasePath] }, () => {
+      throw new Error("Sensor terolah tidak perlu listener kedua");
+    });
+    await processed.refresh();
+    processed.connect();
+    assert.equal((await processed.flush(() => true)).saved, 1);
+    assert.equal((await processed.flush(() => true)).saved, 0);
+    await db.pumpSensor.update({ where, data: { koreksi_cm: 1 } });
+    const snapshot = await db.sensorLog.findFirstOrThrow({ where: { sensorId: configured.id } });
+    assert.equal(snapshot.recordedAt.getTime(), middle.updated_at);
+    assert.deepEqual(snapshot.data, processWater("air01", middle, irrigation, "ON", Date.now()));
+    nodes.set(firstSensorPath, null);
+    nodes.set(configured.firebasePath, { ...middle, updated_at: Date.now() + 2, jarak_cm: null });
+    await sync();
+    assert.equal(payload().kondisi, "FAIL_SAFE");
+    assert.equal(payload().status_pompa, "OFF");
+    assert.equal((await db.fieldPump.findUniqueOrThrow({ where: { id: pumpId } })).offAt, null);
+    assert.equal((await db.pumpSensor.findUniqueOrThrow({ where })).lastRequest, "ON");
+    processed.close();
+    await db.pumpSensor.delete({ where });
 
     const fast = await db.pumpSensor.update({
       where: { id: old.id }, data: { firebasePath: "/telemetry/fast", loggingIntervalSeconds: 5, retentionDays: 1 },
@@ -399,6 +455,17 @@ test("kontrol pompa, logging paralel, histori, dan retensi pada schema PostgreSQ
     });
     assert.equal(noLogin.userId, null);
 
+    const scoped = (role: "SUPERADMIN" | "POKTAN" | "PETANI", id: number, petani: { id: string } | null = null) =>
+      fieldScope({ username: "uji", id, role, petani });
+    for (const [scope, permitted] of [
+      [scoped("SUPERADMIN", 1), true],
+      [scoped("POKTAN", group.userId!), false],
+      [scoped("PETANI", farmerAccount.id, farmer), true],
+      [scoped("PETANI", farmerAccount.id, noLogin), false],
+    ] as const) {
+      assert.equal(!!await db.pumpSensor.findFirst({ where: { id: fast.id, pump: { field: scope } } }), permitted);
+      assert.equal(!!await db.actuatorHistory.findFirst({ where: { pumpId, field: scope } }), permitted);
+    }
     assert.equal((await ownedSensor({ farmerId: farmer.id }, fast.id))?.id, fast.id);
     assert.equal(await ownedSensor({ farmerId: noLogin.id }, fast.id), null);
     assert.equal(await ownedSensor({ ownerId: group.userId! }, fast.id), null);

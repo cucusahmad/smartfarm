@@ -13,10 +13,10 @@ export function WaterTankGauge({ distance, height, tankHeight, min, max, stored 
   const depth = tankHeight && tankHeight > 0 ? tankHeight
     : distance !== undefined && distanceLabel && height !== undefined && heightLabel ? distance + height
     : undefined;
-  const gap = tankFillPercent(distance, depth);
+  const fill = tankFillPercent(height, depth);
   const on = tankFillPercent(min, depth);
   const off = tankFillPercent(max, depth);
-  const surface = gap === undefined ? undefined : 36 + gap;
+  const surface = fill === undefined ? undefined : 136 - fill;
 
   return (
     <div className="farm-divider farm-dashboard-header grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(5.5rem,36%)] items-center gap-2 rounded-xl border p-3 sm:gap-3 sm:p-4">

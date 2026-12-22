@@ -155,7 +155,7 @@ function FieldMonitor({ field, view }: { field: Field; view: View }) {
   const sensors = pumps.flatMap(({ sensors }) => sensors.map((sensor) => {
     const current = currentReadings.get(sensor.name);
     const node = sensorNodes.get(sensor.name);
-    const reading = sensor.type === "WATER_LEVEL" ? current ?? lastReadings.get(sensor.name) : undefined;
+    const reading = sensor.type === "WATER_LEVEL" ? current ?? (node?.updatedAt ? undefined : lastReadings.get(sensor.name)) : undefined;
     const online = sensor.active && isSensorOnline(node?.updatedAt ?? current?.updated_at ?? reading?.updated_at, now);
     return { sensor, reading, node, online };
   }));
@@ -352,6 +352,9 @@ function SensorCard({ sensor, reading, node, online }: {
           <WaterTankGauge distance={reading?.jarak_cm} height={reading?.tinggi_air_cm}
             tankHeight={reading?.tinggi_tangki_cm} min={reading?.batas_on} max={reading?.batas_off}
             stored={!online && reading !== undefined} />
+          <p className="mt-2 text-sm">Jarak ke tanah {formatWaterHeight(reading?.jarak_permukaan_cm) ?? "—"} · Koreksi {reading?.koreksi_cm == null ? "—" : reading.koreksi_cm + " cm"}</p>
+          <p className="text-sm">Permintaan pompa {reading?.status_pompa ?? "—"}</p>
+          {online && !reading && <p className="text-sm">Pengukuran belum valid</p>}
           {online && condition && <p className={`${styles.badge} mt-2`} data-tone={condition.tone}>{condition.label}</p>}
         </div>
       )}

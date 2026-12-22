@@ -1,6 +1,8 @@
 import { ServerValue, type Database } from "firebase-admin/database";
+import { deviceName, processWater, sourceTime } from "../lib/irrigation.ts";
+import type { Prisma } from "../app/generated/prisma/client.ts";
 import { db } from "../lib/db.ts";
-import { firebaseDeviceKey, isSensorOnline, readNodeTelemetry, readPumpDemand, readWaterThresholds } from "../lib/monitoring.ts";
+import { firebaseDeviceKey, readNodeTelemetry, readWaterThresholds } from "../lib/monitoring.ts";
 import { measurementKeys } from "../lib/sensor-logging-policy.ts";
 import { resolvePumpRuntime } from "../lib/pump-runtime.ts";
 
@@ -19,23 +21,38 @@ function finiteNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function evaluateSensor(name: string, value: unknown, now: number): SensorState {
-  if (value == null) return { name, reason: "data Firebase hilang" };
-  if (typeof value !== "object" || Array.isArray(value)) return { name, reason: "payload tidak valid" };
-
-  const data = value as Record<string, unknown>;
-  if (!isSensorOnline(finiteNumber(data.updated_at), now)) {
-    return { name, reason: "sensor OFFLINE berdasarkan updated_at" };
-  }
-  const status = readPumpDemand(data);
-  if (!status || (data.nama_sensor !== undefined && data.nama_sensor !== name) ||
-      data.sensor_valid === false ||
-      (typeof data.status === "string" && data.status.toUpperCase() === "INVALID")) {
-    return { name, reason: "identitas atau data kontrol sensor tidak valid" };
-  }
-
-  const level = finiteNumber(data.tinggi_air_cm);
-  return { name, status, level: level !== undefined && level >= 0 ? level : undefined, ...readWaterThresholds(data) };
+async function evaluateSensor(id: number, pumpId: number, name: string, value: unknown): Promise<SensorState> {
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "PumpSensor" WHERE id = ${id} FOR UPDATE`;
+    const sensor = await tx.pumpSensor.findFirst({ where: { id, pumpId, active: true, type: "WATER_LEVEL" } });
+    const invalid = { name, reason: "pengukuran tidak valid atau kedaluwarsa" };
+    if (!sensor || deviceName(sensor) !== name) return invalid;
+    const now = Date.now();
+    const raw = value && typeof value === "object" && !Array.isArray(value)
+      ? { ...value } as Record<string, unknown> : null;
+    if (raw?.nama_sensor !== undefined && raw.nama_sensor !== name) return invalid;
+    const time = sourceTime(raw?.updated_at);
+    const last = sensor.latestReading as Record<string, unknown> | null;
+    if (!time || time > now + futureToleranceMs || time < sourceTime(last?.updated_at)) return invalid;
+    if (time === sourceTime(last?.updated_at) && now - time >= 120_000) return invalid;
+    const fresh = now - time < 120_000;
+    const reading = processWater(name, raw, sensor, sensor.lastRequest, now);
+    const latest = reading ?? { nama_sensor: name, updated_at: raw?.updated_at, sensor_valid: false };
+    if (time !== sourceTime(last?.updated_at) || Boolean(reading) !== Boolean(last?.status_pompa)) {
+      await tx.pumpSensor.update({ where: { id }, data: {
+        latestReading: latest as Prisma.InputJsonObject,
+        lastRequest: fresh ? reading?.status_pompa : undefined,
+      } });
+    }
+    if (!reading || !fresh) return invalid;
+    const data: Record<string, unknown> = reading;
+    const percent = finiteNumber(data.level_persen);
+    const height = finiteNumber(data.tinggi_air_cm);
+    const depth = finiteNumber(data.tinggi_tangki_cm);
+    const level = percent ?? (depth && depth > 0 && height !== undefined ? height / depth * 100 : undefined);
+    return { name, status: reading.status_pompa, level: level !== undefined && level >= 0 && level <= 100 ? level : undefined,
+      ...readWaterThresholds(data) };
+  });
 }
 
 function countNames(devices: { name: string }[]) {
@@ -53,11 +70,11 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
       powerUnit: true,
       flowRate: true,
       field: { select: { id: true, name: true, address: true } },
-      sensors: { where: { type: { not: "WATER_FLOW" } }, select: { name: true, active: true } },
+      sensors: { where: { type: "WATER_LEVEL" }, select: { id: true, firebasePath: true, name: true, active: true } },
     },
   });
   const pumpNames = countNames(pumps);
-  const sensorNames = countNames(pumps.flatMap(({ sensors }) => sensors));
+  const sensorNames = countNames(pumps.flatMap(({ sensors }) => sensors.map(sensor => ({ name: deviceName(sensor) }))));
 
   await Promise.all(pumps.map(async ({ id, name, power, powerUnit, flowRate, field, sensors }) => {
     const path = `/monitoring_pompa/${name}`;
@@ -68,16 +85,17 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
     }
 
     const states = await Promise.all(sensors.map(async (sensor): Promise<SensorState> => {
-      const { name } = sensor;
+      const name = deviceName(sensor);
       if (!sensor.active) return { name, reason: "sensor dinonaktifkan" };
       if (!firebaseDeviceKey(name) || sensorNames.get(name) !== 1) {
         return { name, reason: "nama sensor tidak valid atau dipakai lebih dari sekali" };
       }
       try {
         const snapshot = await database.ref(`/monitoring_air/${name}`).get();
-        return evaluateSensor(name, snapshot.val(), Date.now());
-      } catch {
-        return { name, reason: "pembacaan Firebase gagal" };
+        return await evaluateSensor(sensor.id, id, name, snapshot.val());
+      } catch (error) {
+        console.error("Gagal memproses sensor", sensor.id, error instanceof Error ? error.name : "UnknownError");
+        return { name, reason: "pemrosesan sensor gagal" };
       }
     }));
 
@@ -109,10 +127,13 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
         });
         if (!control || !canWrite()) return;
 
-        const runtime = resolvePumpRuntime(control, on > 0, new Date());
+        const unsafe = control.automatic && !on && !off;
+        const runtime = unsafe
+          ? { runningSince: null, countdownStartedAt: null, offAt: null }
+          : resolvePumpRuntime(control, on > 0, new Date());
         const status = runtime.runningSince ? "ON" : "OFF";
         const mode = control.automatic ? "AUTO" : "MANUAL";
-        const condition = control.automatic && status === "OFF" && reasons.length ? "FAIL_SAFE" : "NORMAL";
+        const condition = unsafe ? "FAIL_SAFE" : "NORMAL";
         tahap = "penulisan Firebase";
         await ref.set({
           nama_pompa: name,
@@ -127,7 +148,7 @@ export async function syncPumpStatuses(database: Database, canWrite: () => boole
           status_sensor: Object.fromEntries(states.flatMap(({ name, status }) => status ? [[name, status]] : [])),
           level_minimum: levels.length ? Math.min(...levels) : null,
           level_maksimum: levels.length ? Math.max(...levels) : null,
-          level_unit: "cm",
+          level_unit: "%",
           batas_on: sharedThresholds ? batas_on : null,
           batas_off: sharedThresholds ? batas_off : null,
           batas_unit: sharedThresholds ? "cm" : null,

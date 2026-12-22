@@ -19,6 +19,10 @@ export type NodeTelemetry = {
 
 export type WaterReading = {
   nama_sensor: string;
+  jarak_permukaan_cm?: number;
+  koreksi_cm?: number;
+  level_persen?: number;
+  batas_unit?: string;
   jarak_cm: number;
   tinggi_air_cm: number;
   tinggi_tangki_cm?: number;
@@ -78,7 +82,7 @@ export function readNodeTelemetry(value: unknown): NodeTelemetry | undefined {
   };
 }
 
-function power(value: unknown) {
+function power(value: unknown): PowerStatus | undefined {
   if (typeof value === "string") value = value.trim().toUpperCase();
   if (value === "ON" || value === "OFF") return value;
 }
@@ -110,6 +114,10 @@ export function readWater(name: string, value: unknown): WaterReading | undefine
 
   return {
     nama_sensor: name,
+    jarak_permukaan_cm: number(data.jarak_permukaan_cm),
+    koreksi_cm: number(data.koreksi_cm),
+    level_persen: number(data.level_persen),
+    batas_unit: data.batas_unit === "cm" ? "cm" : undefined,
     jarak_cm: distance,
     tinggi_air_cm: height,
     tinggi_tangki_cm: number(data.tinggi_tangki_cm),
@@ -139,8 +147,8 @@ export function readPump(name: string, value: unknown, sensorNames: ReadonlySet<
     jumlah_sensor: number(data.jumlah_sensor),
     sensor_on: number(data.sensor_on),
     sensor_off: number(data.sensor_off),
-    level_minimum: data.level_unit === "cm" ? number(data.level_minimum) : undefined,
-    level_maksimum: data.level_unit === "cm" ? number(data.level_maksimum) : undefined,
+    level_minimum: data.level_unit !== "cm" ? number(data.level_minimum) : undefined,
+    level_maksimum: data.level_unit !== "cm" ? number(data.level_maksimum) : undefined,
     ...readWaterThresholds(data),
     kondisi: typeof data.kondisi === "string" ? data.kondisi : undefined,
     mode: typeof data.mode === "string" ? data.mode : undefined,

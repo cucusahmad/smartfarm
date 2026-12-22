@@ -172,6 +172,13 @@ model PumpSensor {
   retentionDays          Int? @default(365) @map("retention_days")
   lastLoggedAt           DateTime? @map("last_logged_at")
   firebasePath           String @default("") @map("firebase_path")
+  jarak_permukaan_cm Float?
+  koreksi_cm Float @default(0)
+  batas_on Float @default(2)
+  batas_off Float @default(5)
+  batas_unit String @default("cm")
+  lastRequest PumpRelayStatus?
+  latestReading Json? @db.JsonB
   logs                   SensorLog[]
 
   @@index([pumpId])

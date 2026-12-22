@@ -1,12 +1,13 @@
 import { applicationDefault, getApps, initializeApp } from "firebase-admin/app";
 import { getDatabase, type DataSnapshot } from "firebase-admin/database";
+import { deviceName } from "@/lib/irrigation";
 import { db } from "@/lib/db";
 import { firebaseConfig } from "@/lib/firebase-config";
 import { firebaseDeviceKey, readNodeTelemetry, readPump, readWater, type NodeTelemetry, type PumpReading, type WaterReading } from "@/lib/monitoring";
 import { fieldScope, currentUser } from "@/lib/session";
 
 const databaseURL = process.env.FIREBASE_DATABASE_URL || firebaseConfig.databaseURL;
-const firebaseUrl = `${databaseURL}/monitoring_air.json`;
+
 const headers = { "Cache-Control": "private, no-store" };
 
 type RegisteredPump = {
@@ -14,12 +15,12 @@ type RegisteredPump = {
   name: string;
   active: boolean;
   automatic: boolean;
-  sensors: { id: number; name: string; type: string; active: boolean; reportingIntervalMs: number }[];
+  sensors: { id: number; name: string; type: string; active: boolean; firebasePath: string; reportingIntervalMs: number }[];
 };
 
 function waterSensorNames(pump: RegisteredPump) {
   return pump.sensors.filter((sensor) => sensor.type === "WATER_LEVEL" &&
-    sensor.name !== "esp32_01" && firebaseDeviceKey(sensor.name)).map((sensor) => sensor.name);
+    sensor.name !== "esp32_01").map((sensor) => sensor.name);
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ fieldId: string }> }) {
@@ -42,16 +43,23 @@ export async function GET(request: Request, { params }: { params: Promise<{ fiel
           name: true,
           active: true,
           automatic: true,
-          sensors: { orderBy: { id: "asc" }, select: { id: true, name: true, type: true, active: true, reportingIntervalMs: true } },
+          sensors: { orderBy: { id: "asc" }, select: { id: true, name: true, type: true, active: true, firebasePath: true, reportingIntervalMs: true } },
         },
       },
     },
   });
   if (!field) return Response.json({ error: "Lahan tidak ditemukan." }, { status: 404 });
 
-  const names = new Set(field.pumps.flatMap(waterSensorNames));
+  const readWaterSensors = () => db.pumpSensor.findMany({
+    where: { type: "WATER_LEVEL", pump: { fieldId: id, field: fieldScope(user) } },
+    select: { name: true, latestReading: true },
+  });
+  const devices = field.pumps.map(pump => ({
+    ...pump, sensors: pump.sensors.map(({ id, name, type, active, reportingIntervalMs }) =>
+      ({ id, name, type, active, reportingIntervalMs })),
+  }));
   const searchParams = new URL(request.url).searchParams;
-  if (searchParams.get("live") === "1") return liveResponse(request.signal, names, field.pumps, () =>
+  if (searchParams.get("live") === "1") return liveResponse(request.signal, readWaterSensors, field.pumps, devices, () =>
     db.fieldPump.findMany({
       where: { fieldId: id, field: fieldScope(user), id: { in: field.pumps.map((pump) => pump.id) } },
       select: { id: true, automatic: true, runningSince: true, offAt: true },
@@ -60,31 +68,22 @@ export async function GET(request: Request, { params }: { params: Promise<{ fiel
 
   const includeStatus = searchParams.get("status") === "1";
   const snapshot = (readings: unknown[] | null) =>
-    Response.json(includeStatus ? { pumps: field.pumps, readings } : readings, { headers });
-  if (!names.size) return snapshot([]);
+    Response.json(includeStatus ? { pumps: devices, readings } : readings, { headers });
+  return snapshot((await readWaterSensors()).map(displayWater).filter(Boolean));
+}
 
-  try {
-    const token = await applicationDefault().getAccessToken();
-    const response = await fetch(firebaseUrl, {
-      headers: { Authorization: `Bearer ${token.access_token}` },
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error("Firebase request failed");
+type WaterRow = { name: string; latestReading: unknown };
 
-    const data: unknown = await response.json();
-    const readings = data && typeof data === "object" ? new Map(Object.entries(data)) : new Map<string, unknown>();
-    return snapshot(Array.from(names).map((name) => readWater(name, readings.get(name))).filter(Boolean));
-  } catch {
-    if (includeStatus) return snapshot(null);
-    return Response.json({ error: "Data Firebase belum bisa dibaca." }, { status: 502, headers });
-  }
+function displayWater({ name, latestReading }: WaterRow) {
+  if (!latestReading || typeof latestReading !== "object") return;
+  return readWater(name, { ...latestReading, nama_sensor: name });
 }
 
 function liveResponse(
   signal: AbortSignal,
-  sensorNames: Set<string>,
+  readWaterSensors: () => Promise<WaterRow[]>,
   pumps: RegisteredPump[],
+  devices: unknown[],
   readRuntime: () => Promise<{ id: number; automatic: boolean; runningSince: Date | null; offAt: Date | null }[]>,
 ) {
   const pumpSensors = new Map<string, Set<string>>();
@@ -94,7 +93,7 @@ function liveResponse(
   for (const pump of pumps) {
     if (!firebaseDeviceKey(pump.name)) continue;
     const names = pumpSensors.get(pump.name) ?? new Set<string>();
-    for (const name of waterSensorNames(pump)) names.add(name);
+    for (const sensor of pump.sensors) if (sensor.type === "WATER_LEVEL") names.add(deviceName(sensor));
     pumpSensors.set(pump.name, names);
   }
 
@@ -124,8 +123,20 @@ function liveResponse(
 
       async function publishRuntime() {
         try {
-          const runtime = await readRuntime();
+          const [runtime, water] = await Promise.all([readRuntime(), readWaterSensors()]);
           if (closed) return;
+          readings.clear();
+          for (const pump of pumps) {
+            for (const name of waterSensorNames(pump)) sensorNodes.delete(name);
+          }
+          for (const row of water) {
+            const reading = displayWater(row);
+            const node = readNodeTelemetry(row.latestReading);
+            if (reading) readings.set(row.name, reading);
+            if (node) sensorNodes.set(row.name, node);
+          }
+          pending.delete("postgres");
+          publish();
           const payload = JSON.stringify(runtime);
           if (payload !== previousRuntime) {
             send(`event: pump-runtime\ndata: ${payload}\n\n`);
@@ -156,8 +167,8 @@ function liveResponse(
         return;
       }
       signal.addEventListener("abort", close, { once: true });
-      send(`retry: 1500\nevent: devices\ndata: ${JSON.stringify(pumps)}\n\n`);
-      void publishRuntime();
+      send(`retry: 1500\nevent: devices\ndata: ${JSON.stringify(devices)}\n\n`);
+      pending.add("postgres");
 
       const publish = () => {
         if (closed || pending.size) return;
@@ -173,16 +184,8 @@ function liveResponse(
         if (node) sensorNodes.set(name, node);
         else sensorNodes.delete(name);
       };
+      void publishRuntime();
       const subscriptions = [
-        ...Array.from(sensorNames, (name) => ({
-          path: `monitoring_air/${name}`,
-          update(value: unknown) {
-            const reading = readWater(name, value);
-            if (reading) readings.set(name, reading);
-            else readings.delete(name);
-            updateSensorNode(name, value);
-          },
-        })),
         ...Array.from(otherSensorNames, (name) => ({
           path: `monitoring_sensor/${name}`,
           optional: true,
@@ -192,7 +195,14 @@ function liveResponse(
           path: `monitoring_pompa/${name}`,
           update(value: unknown) {
             const reading = readPump(name, value, names);
-            if (reading) pumpReadings.set(name, reading);
+            if (reading) {
+              const sensors = pumps.find(pump => pump.name === name)?.sensors ?? [];
+              reading.status_sensor = Object.fromEntries(sensors.flatMap(sensor => {
+                const status = reading.status_sensor[deviceName(sensor)];
+                return sensor.type === "WATER_LEVEL" && status ? [[sensor.name, status]] : [];
+              }));
+              pumpReadings.set(name, reading);
+            }
             else pumpReadings.delete(name);
           },
         })),

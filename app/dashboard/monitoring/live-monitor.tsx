@@ -103,7 +103,7 @@ export function LiveMonitor({ fieldId, fieldName, pumps: initialPumps, dashboard
       const receivedAt = Date.now();
       const next = new Map(data.readings.map((reading) => [reading.nama_sensor, { ...reading, receivedAt }]));
 
-      setReadings((previous) => latestReadings(previous, data.readings, (reading) => reading.nama_sensor));
+      setReadings(next);
       setSensorNodes(new Map(data.sensorNodes ?? []));
       setPumpNodes(new Map(data.pumpNodes ?? []));
       setPumpReadings((previous) => latestReadings(previous, data.pumpReadings, (reading) => reading.nama_pompa));
@@ -482,7 +482,9 @@ function SensorCard({ sensor, reading, history, waiting, expanded = false }: {
           <div className="mt-3"><WaterTankGauge distance={reading.jarak_cm} height={reading.tinggi_air_cm}
             tankHeight={reading.tinggi_tangki_cm} min={reading.batas_on} max={reading.batas_off} /></div>
           <ReadingDetails values={[
-          ["Tinggi tangki", reading.tinggi_tangki_cm === undefined ? undefined : `${reading.tinggi_tangki_cm} cm`],
+          ["Jarak ke tanah", reading.jarak_permukaan_cm == null ? undefined : reading.jarak_permukaan_cm + " cm"],
+          ["Koreksi", reading.koreksi_cm == null ? undefined : reading.koreksi_cm + " cm"],
+          ["Referensi efektif", reading.tinggi_tangki_cm === undefined ? undefined : `${reading.tinggi_tangki_cm} cm`],
           ["Permintaan pompa", reading.status_pompa],
           ["Diperbarui", updatedAt(reading.updated_at)],
           ["Uptime", `${Math.floor(reading.uptime_ms / 1000)} dtk`],

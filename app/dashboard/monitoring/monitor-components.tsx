@@ -165,8 +165,8 @@ export const PumpMonitorCard = memo(function PumpMonitorCard({
             ["Jumlah sensor", telemetry?.jumlah_sensor ?? pump.sensors.length],
             ["Sensor ON", measurement(telemetry?.sensor_on)],
             ["Sensor OFF", measurement(telemetry?.sensor_off)],
-            ["Tinggi air minimum", formatWaterHeight(telemetry?.level_minimum)],
-            ["Tinggi air maksimum", formatWaterHeight(telemetry?.level_maksimum)],
+            ["Level minimum", measurement(telemetry?.level_minimum, " %")],
+            ["Level maksimum", measurement(telemetry?.level_maksimum, " %")],
           ]} />
         </div>
         <div className="border-t border-slate-200 pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
@@ -240,7 +240,7 @@ export const WaterSensorCard = memo(function WaterSensorCard({
   sensor: Pump["sensors"][number]; pumpName: string; reading?: WaterReading; node?: NodeTelemetry; online: boolean; history: Reading[];
 }) {
   const current = online ? reading : undefined;
-  const invalid = !!current && (current.tinggi_air_cm < 0 || current.jarak_cm < 0);
+  const invalid = online && (!current || current.tinggi_air_cm < 0 || current.jarak_cm < 0);
   const stored = online ? undefined : history.findLast((sample) => sample.tinggi_air_cm >= 0 && sample.jarak_cm >= 0);
   const gaugeReading = current ?? stored;
   const isWaterSensor = sensor.type === "WATER_LEVEL";
@@ -259,7 +259,7 @@ export const WaterSensorCard = memo(function WaterSensorCard({
         </div>
         <div className="flex flex-wrap gap-1.5">
           <DeviceStatusBadge status={!sensor.active ? "NONAKTIF" : online ? "ONLINE" : "OFFLINE"} />
-          {current && <DeviceStatusBadge status={invalid ? "ERROR" : current.status} />}
+          {isWaterSensor && (invalid ? <DeviceStatusBadge status="DATA TIDAK VALID" /> : current && <DeviceStatusBadge status={current.status} />)}
         </div>
       </header>
       <Metrics values={[
@@ -272,7 +272,9 @@ export const WaterSensorCard = memo(function WaterSensorCard({
             tankHeight={gaugeReading?.tinggi_tangki_cm} min={gaugeReading?.batas_on} max={gaugeReading?.batas_off}
             stored={stored !== undefined} />
           <Metrics values={[
-            ["Tinggi tangki", measurement(current?.tinggi_tangki_cm, " cm")],
+            ["Jarak ke tanah", measurement(gaugeReading?.jarak_permukaan_cm, " cm")],
+            ["Koreksi", gaugeReading?.koreksi_cm == null ? undefined : gaugeReading.koreksi_cm + " cm"],
+            ["Referensi efektif", measurement(gaugeReading?.tinggi_tangki_cm, " cm")],
             ["Permintaan pompa", current?.status_pompa],
           ]} />
           <MonitorHistoryChart sensor={sensor}>

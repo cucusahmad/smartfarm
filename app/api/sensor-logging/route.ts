@@ -43,6 +43,9 @@ export async function PUT(request: Request) {
   const data = validateLoggingSettings(await request.json().catch(() => null));
   if (!data) return Response.json({ error: "Pengaturan logging tidak valid." }, { status: 400 });
 
-  const [settings] = await db.pumpSensor.updateManyAndReturn({ where, data, select });
+  const [settings] = await db.pumpSensor.updateManyAndReturn({
+    where: { ...where, OR: [{ type: { not: "WATER_LEVEL" } }, { firebasePath: data.firebasePath }] },
+    data, select,
+  });
   return settingsResponse(settings);
 }

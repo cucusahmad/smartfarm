@@ -1,4 +1,5 @@
 import { applicationDefault } from "firebase-admin/app";
+import { deviceName } from "@/lib/irrigation";
 import { firebaseConfig } from "@/lib/firebase-config";
 import { firebaseDeviceKey, readPump, type PumpReading } from "@/lib/monitoring";
 
@@ -7,43 +8,9 @@ function pumpTelemetryUrl(name: string) {
   return `${databaseUrl.replace(/\/$/, "")}/monitoring_pompa/${encodeURIComponent(name)}.json`;
 }
 
-export async function initializePumpTelemetry(name: string) {
-  const { access_token } = await applicationDefault().getAccessToken();
-  const response = await fetch(pumpTelemetryUrl(name), {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${access_token}`,
-      "Content-Type": "application/json",
-      "If-Match": "null_etag",
-    },
-    body: JSON.stringify({
-      batas_off: null,
-      batas_on: null,
-      jumlah_sensor: null,
-      kondisi: "",
-      level_maksimum: null,
-      level_minimum: null,
-      mode: "",
-      nama_pompa: name,
-      sensor_off: null,
-      sensor_on: null,
-      status_pompa: "",
-      status_sensor: {},
-      updated_at: null,
-      uptime_ms: null,
-    }),
-    signal: AbortSignal.timeout(8000),
-  });
-  await response.body?.cancel();
-  // Firebase returns 412 when the node already exists.
-  if (!response.ok && response.status !== 412) {
-    throw new Error(`Firebase pump initialization failed (HTTP ${response.status})`);
-  }
-}
-
 export async function readPumpStatuses(pumps: {
   name: string;
-  sensors: { name: string }[];
+  sensors: { name: string; firebasePath: string; type: string }[];
 }[]) {
   const readings = new Map<string, PumpReading & { stale: boolean }>();
   const registered = pumps.filter(({ name }) => firebaseDeviceKey(name));
@@ -62,7 +29,7 @@ export async function readPumpStatuses(pumps: {
       },
     );
     if (!response.ok) return;
-    const reading = readPump(name, await response.json(), new Set(sensors.map((sensor) => sensor.name)));
+    const reading = readPump(name, await response.json(), new Set(sensors.filter(sensor => sensor.type === "WATER_LEVEL").map(deviceName)));
     if (!reading) return;
     const updatedAt = reading.updated_at ?? 0;
     const timestamp = updatedAt < 1e12 ? updatedAt * 1000 : updatedAt;
